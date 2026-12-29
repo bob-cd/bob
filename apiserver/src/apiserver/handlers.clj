@@ -18,13 +18,13 @@
    [clojure.string :as cs]
    [clojure.tools.logging :as log]
    [common.capacity :as cp]
+   [common.comms :as comms]
    [common.events :as ev]
    [common.schemas]
    [common.store :as store]
    [failjure.core :as f]
    [ring.core.protocols :as p])
   (:import
-   [com.rabbitmq.stream Environment MessageHandler OffsetSpecification]
    [java.io BufferedReader InputStream OutputStream]
    [java.time Instant]
    [java.util.concurrent Executors]))
@@ -387,7 +387,7 @@
       (respond (f/message err) 500))))
 
 (defn events
-  [{{:keys [^Environment env name]} :stream}]
+  [{{:keys [producer subject]} :stream}]
   {:status 200
    :headers {"content-type" "text/event-stream"
              "transfer-encoding" "chunked"}
@@ -395,24 +395,24 @@
            (write-body-to-stream [_ _ output-stream]
              (with-open [w (io/writer output-stream)]
                (let [complete (promise)
-                     consumer (.. env
-                                  consumerBuilder
-                                  (stream name)
-                                  (offset (OffsetSpecification/first))
-                                  (messageHandler
-                                   (reify MessageHandler
-                                     (handle [_ _ message]
-                                       (try
-                                         (doto w
-                                           (.write (str "data: " (String/new (.getBodyAsBinary message)) "\n\n")) ;; SSE format: data: foo\n\n
-                                           (.flush))
-                                         (catch Exception _
-                                           (log/info "Event streaming client disconnected")
-                                           (deliver complete :done)))))) ;; unblock
-                                  build)]
-                 @complete ;; block til done
-                 (.close consumer)
-                 (OutputStream/.close output-stream)))))})
+                     handler (fn [data _meta]
+                               (try
+                                 (doto w
+                                   (.write (str "data: " data "\n\n")) ;; SSE format: data: foo\n\n
+                                   (.flush))
+                                 (catch Exception _
+                                   (log/info "Event streaming client disconnected")
+                                   (deliver complete :done)))) ;; unblock
+                     sub-id (comms/sub producer
+                                       subject
+                                       handler
+                                       {:deliver-policy :all
+                                        :raw true})]
+                 (try
+                   @complete ;; block til done
+                   (finally
+                     (comms/unsub producer sub-id)
+                     (OutputStream/.close output-stream)))))))})
 
 (defn metrics
   [{queue :queue

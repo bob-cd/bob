@@ -6,24 +6,34 @@
 
 (ns common.dispatch
   (:require
-   [clojure.data.json :as json]
    [clojure.tools.logging :as log]
-   [failjure.core :as f]
-   [langohr.basic :as lb]))
+   [common.comms :as comms]))
+
+(defn- reject
+  [conn payload meta]
+  (try
+    (comms/publish conn "bob.dlq" payload)
+    (comms/ack conn meta)
+    (catch Throwable e
+      (log/error e "Could not send message to DLQ")
+      (try
+        (comms/nack conn meta)
+        (catch Throwable _ nil)))))
 
 (defn queue-msg-subscriber
-  [config routes ch meta ^bytes payload]
-  (f/try-all [msg (json/read-str (String/new payload "UTF-8") :key-fn keyword)]
-    (do
+  "Returns a comms subscription handler for the given config and routes."
+  [config routes conn]
+  (fn [msg meta]
+    (try
       (log/infof "payload %s, meta: %s" msg meta)
-      (if-let [routed-fn (some-> meta :type routes)]
-        (routed-fn config ch msg meta)
+      (if-let [routed-fn (some-> msg :type routes)]
+        (routed-fn config conn msg meta)
         (do
           (log/error (str "Could not route message: " msg))
-          (lb/nack ch (:delivery-tag meta) false false))))
-    (f/when-failed [err]
-      (log/errorf "Could not parse '%s': %s" (String/new payload "UTF-8") (f/message err))
-      (lb/nack ch (:delivery-tag meta) false false))))
+          (reject conn msg meta)))
+      (catch Throwable err
+        (log/errorf "Could not handle '%s': %s" msg (.getMessage err))
+        (reject conn msg meta)))))
 
 (comment
   (set! *warn-on-reflection* true))

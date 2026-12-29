@@ -7,19 +7,14 @@
 {:bob/storage-conn {:urls #or [#env BOB_STORAGE_URLS "nats://localhost:4222"]
                     :max-history #long #or [#env BOB_STORAGE_MAX_HISTORY 64]
                     :timeout #long #or [#env BOB_HEALTH_CHECK_FREQ 10000]}
- :bob/queue-conn {:url #or [#env BOB_QUEUE_URL "amqp://localhost:5672"]
-                  :user #or [#env BOB_QUEUE_USER "guest"]
-                  :password #or [#env BOB_QUEUE_PASSWORD "guest"]}
- :bob/queue-conf {:exchanges {"bob.direct" {:type "direct"
-                                            :durable true}
-                              "bob.dlx" {:type "direct"
-                                         :durable true}}
-                  :queues {"bob.dlq" {}}
-                  :bindings {"bob.dlq" "bob.dlx"}}
- :bob/stream-conf {:name #or [#env BOB_STREAM_NAME "bob.event-stream"]
-                   :url #or [#env BOB_STREAM_URL "rabbitmq-stream://guest:guest@localhost:5552/%2f"]
+ :bob/queue-conn {:url #or [#env BOB_QUEUE_URL "nats://localhost:4222"]
+                  :timeout #long #or [#env BOB_COMMS_TIMEOUT 10000]}
+ :bob/queue-conf {:queues {"bob.dlq" {}}}
+ :bob/stream-conf {:name #or [#env BOB_STREAM_NAME "bob_broadcast"]
+                   :subject #or [#env BOB_STREAM_SUBJECT "bob.events"]
+                   :url #or [#env BOB_STREAM_URL "nats://localhost:4222"]
+                   :timeout #long #or [#env BOB_COMMS_TIMEOUT 10000]
                    :retention-days #long #or [#env BOB_STREAM_RETENTION_DAYS 7]}
  :bob/connection-retry-attempts #long #or [#env BOB_CONNECTION_RETRY_ATTEMPTS 10]
  :bob/connection-retry-delay #long #or [#env BOB_CONNECTION_RETRY_DELAY 2000]
- :bob/health-check-freq #long #or [#env BOB_HEALTH_CHECK_FREQ 10000]
- :bob/queue-api-url #or [#env BOB_QUEUE_API_URL "http://localhost:15672/api"]}
+ :bob/health-check-freq #long #or [#env BOB_HEALTH_CHECK_FREQ 10000]}

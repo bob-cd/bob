@@ -21,20 +21,25 @@
 
 (defmethod ig/init-key
   :apiserver/queue-config
-  [_ {:keys [queue] :as config}]
-  (merge-with merge queue {:subscriptions {"bob.dlq" (partial r/retry config)}}))
+  [_ {:keys [queue database stream]}]
+  (merge-with merge queue
+              {:subscriptions
+               {"bob.dlq" (fn [conn]
+                            (fn [msg meta]
+                              (r/retry {:database database
+                                        :stream stream}
+                                       conn
+                                       msg
+                                       meta)))}}))
 
 (defmethod ig/init-key
   :apiserver/server
-  [_ {:keys [host port database queue stream-name stream]}]
+  [_ {:keys [host port database queue stream]}]
   (log/info "Starting APIServer")
-  (let [{:keys [env producer]} stream
-        server (srv/start! {:http-handler (s/server database
+  (let [server (srv/start! {:http-handler (s/server database
                                                     (:chan queue)
-                                                    (:conn-opts queue)
-                                                    {:name stream-name
-                                                     :env env
-                                                     :producer producer})
+                                                    nil
+                                                    stream)
                             :host host
                             :port port})]
     (log/infof "Listening on %d" port)
@@ -48,8 +53,8 @@
 
 (defmethod ig/init-key
   :apiserver/heartbeat
-  [_ {:keys [queue db freq node-id]}]
-  (hb/schedule #(hb/beat-it db queue freq node-id)
+  [_ {:keys [db freq node-id]}]
+  (hb/schedule #(hb/beat-it db freq node-id)
                "heartbeat"
                freq))
 

@@ -9,9 +9,7 @@
  :bob/storage #ref [:common :bob/storage-conn]
  :bob/stream #ref [:common :bob/stream-conf]
  :bob/queue {:url #ref [:common :bob/queue-conn :url]
-             :user #ref [:common :bob/queue-conn :user]
-             :password #ref [:common :bob/queue-conn :password]
-             :api-url #ref [:common :bob/queue-api-url]
+             :timeout #ref [:common :bob/queue-conn :timeout]
              :conf #ig/ref :apiserver/queue-config
              :node-id #ig/ref :bob/node-id}
  :apiserver/queue-config {:database #ig/ref :bob/storage
@@ -21,12 +19,8 @@
                     :port #long #or [#env BOB_API_PORT 7777]
                     :database #ig/ref :bob/storage
                     :queue #ig/ref :bob/queue
-                    :stream-name #ref [:common :bob/stream-conf :name]
                     :stream #ig/ref :bob/stream}
- :apiserver/heartbeat {:queue {:api-url #ref [:common :bob/queue-api-url]
-                               :username #ref [:common :bob/queue-conn :user]
-                               :password #ref [:common :bob/queue-conn :password]}
-                       :db #ig/ref :bob/storage
+ :apiserver/heartbeat {:db #ig/ref :bob/storage
                        :freq #ref [:common :bob/health-check-freq]
                        :node-id #ig/ref :bob/node-id}
  :apiserver/healthcheck {:queue #ig/ref :bob/queue

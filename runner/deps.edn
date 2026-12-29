@@ -7,7 +7,6 @@
 {:paths ["src" "resources"]
  :deps {aero/aero {:mvn/version "1.1.6"}
         ch.qos.logback/logback-classic {:mvn/version "1.6.8"}
-        com.rabbitmq/stream-client {:mvn/version "1.13.2"}
         common/common {:local/root "../common"}
         failjure/failjure {:mvn/version "2.3.70"}
         integrant/integrant {:mvn/version "1.0.1"}

@@ -30,24 +30,19 @@
 (defmethod ig/init-key
   :runner/queue-config
   [_ {:keys [queue node-id] :as config}]
-  (let [subscriber (partial d/queue-msg-subscriber config routes)
+  (let [subscriber (fn [conn]
+                     (d/queue-msg-subscriber config routes conn))
         jobs-queue (str "bob.jobs." node-id)]
     (merge-with merge
                 queue
-                {:queues {jobs-queue {:args {"x-dead-letter-exchange" "bob.dlx"
-                                             "x-dead-letter-routing-key" "bob.dlq"
-                                             "x-expires" 300000 ;; Configurable?
-                                             "x-queue-type" "classic"}
-                                      :props {:exclusive true
-                                              :durable false}}}
-                 :bindings {jobs-queue "bob.direct"}
-                 :subscriptions {jobs-queue subscriber}})))
+                {:queues {jobs-queue {:subjects [jobs-queue]}}
+                 :subscriptions {jobs-queue subscriber}
+                 :delete-streams [jobs-queue]})))
 
 (defmethod ig/init-key
   :runner/heartbeat
-  [_ {:keys [queue db freq node-id]}]
+  [_ {:keys [db freq node-id]}]
   (hb/schedule #(hb/beat-it db
-                            queue
                             freq
                             node-id
                             :bob/runs

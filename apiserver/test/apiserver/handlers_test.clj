@@ -11,11 +11,11 @@
    [clojure.java.io :as io]
    [clojure.spec.alpha]
    [clojure.test :as t]
+   [common.comms :as comms]
    [common.schemas]
    [common.store :as store]
    [common.test-utils :as u]
-   [failjure.core :as f]
-   [langohr.channel :as lch]))
+   [failjure.core :as f]))
 
 (t/deftest helpers-test
   (t/testing "default response"
@@ -39,7 +39,7 @@
                        :message
                        f/message)))))
       (t/testing "failing health check"
-        (lch/close queue)
+        (comms/close queue)
         (let [{:keys [status body]} (h/health-check {:db db
                                                      :queue queue})]
           (t/is (= 500 status))

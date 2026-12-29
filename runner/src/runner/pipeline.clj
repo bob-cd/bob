@@ -10,11 +10,11 @@
    [clojure.spec.alpha :as spec]
    [clojure.tools.logging :as log]
    [common.capacity :as cp]
+   [common.comms :as comms]
    [common.events :as ev]
    [common.schemas]
    [common.store :as store]
    [failjure.core :as f]
-   [langohr.basic :as lb]
    [runner.artifact :as a]
    [runner.engine :as eng]
    [runner.resource :as r])
@@ -192,8 +192,29 @@
     :ok
     (f/when-failed [err] err)))
 
+(defn- ack!
+  [conn meta]
+  (when (and conn meta (or (:ack meta) (:reply-to meta)))
+    (if-let [ack-fn (:ack meta)]
+      (ack-fn)
+      (comms/ack conn meta))))
+
+(defn- reject!
+  [conn data meta]
+  (try
+    (comms/publish conn "bob.dlq" data)
+    (ack! conn meta)
+    (catch Throwable e
+      (log/error e "Could not send rejected message to DLQ")
+      (try
+        (when (and conn meta (or (:nack meta) (:reply-to meta)))
+          (if-let [nack-fn (:nack meta)]
+            (nack-fn)
+            (comms/nack conn meta)))
+        (catch Throwable _ nil)))))
+
 (defn- start*
-  [{:keys [database stream logger-url] :as config} queue-chan group name run-id delivery-tag]
+  [{:keys [database stream logger-url] :as config} queue-chan group name run-id meta]
   (f/try-all [{:keys [image steps vars]} (get-pipeline database group name)
               _ (log/infof "Starting new run: %s" run-id)
               producer (:producer stream)
@@ -212,7 +233,6 @@
               build-state {:image image
                            :mounted #{}
                            :run-id run-id
-                           :queue-chan queue-chan
                            :env vars
                            :group group
                            :name name}
@@ -231,8 +251,7 @@
                                    :reason "PipelineSuccessful"
                                    :kind "Pipeline"
                                    :message (str "Pipeline successful " run-id)})
-              _ (when delivery-tag
-                  (lb/ack queue-chan delivery-tag))]
+              _ (ack! queue-chan meta)]
     run-id
     (f/when-failed [err]
       (let [{:keys [status] :as run} (store/kv-get database store/pipeline-run-bucket run-id)
@@ -251,23 +270,22 @@
           (set-run-status database run-id :failed :completed-at)))
       (gc-images run-id)
       (clean-up-run run-id)
-      (when delivery-tag
-        (lb/ack queue-chan delivery-tag))
+      (ack! queue-chan meta)
       (f/fail run-id))))
 
 (defn start
   "Attempts to asynchronously start a pipeline by group and name.
 
   Rejects it if there isn't any capacity on the current runner."
-  [{:keys [database stream] :as config} queue-chan {:keys [group name run-id logger] :as data} {:keys [delivery-tag]}]
+  [{:keys [database stream] :as config} queue-chan {:keys [group name run-id logger] :as data} meta]
   (if-not (spec/valid? :bob.command.pipeline-start/data data)
     (do (log/error "Invalid pipeline start command: " data)
-        (lb/ack queue-chan delivery-tag))
+        (ack! queue-chan meta))
     (if (cp/has-capacity? (get-pipeline database group name))
       (let [{:keys [url]} (store/kv-get database store/logger-bucket logger)
             _ (when-not url
                 (f/fail (str "Invalid logger: " logger)))
-            run-ref (future (start* (assoc config :logger-url url) queue-chan group name run-id delivery-tag))]
+            run-ref (future (start* (assoc config :logger-url url) queue-chan group name run-id meta))]
         (swap! node-state
                update-in
                [:runs run-id]
@@ -276,7 +294,7 @@
                run-ref)
         run-ref)
       (let [msg (format "Rejected run %s due to insufficient capacity" run-id)]
-        (lb/nack queue-chan delivery-tag false false)
+        (reject! queue-chan data meta)
         (log/warn msg)
         (ev/emit (:producer stream)
                  {:kind "Pipeline"
@@ -289,9 +307,8 @@
 
   Sets the :status in Db to :stopped if pending or kills the container if present.
   This triggers a pipeline failure if running which is specially dealt with."
-  [{:keys [database stream]} queue-chan {:keys [run-id] :as data} {:keys [delivery-tag]}]
-  (when delivery-tag
-    (lb/ack queue-chan delivery-tag))
+  [{:keys [database stream]} queue-chan {:keys [run-id] :as data} meta]
+  (ack! queue-chan meta)
   (if-not (spec/valid? :bob.command.pipeline-stop/data data)
     (log/error "Invalid pipeline stop command: " data)
     (do
