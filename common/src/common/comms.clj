@@ -40,11 +40,6 @@
   [node-id]
   (str control-subject-prefix "." node-id))
 
-(defn- nats-name
-  "NATS stream/consumer names only allow alphanumerics, dashes and underscores."
-  [s]
-  (str/replace (str s) #"[^a-zA-Z0-9_-]" "_"))
-
 (defn- as-bytes
   ^bytes [v]
   (cond
@@ -182,17 +177,16 @@
 
 (defn- ensure-stream!
   [conn stream config]
-  (let [stream (nats-name stream)]
-    (api conn (str "$JS.API.STREAM.CREATE." stream)
-         (merge {"name" stream
-                 "storage" "file"}
-                config))
-    stream))
+  (api conn (str "$JS.API.STREAM.CREATE." stream)
+       (merge {"name" stream
+               "storage" "file"}
+              config))
+  stream)
 
 (defn stream-info
   "Returns the JetStream info map for `stream`, including its `:state`."
   [conn stream]
-  (api conn (str "$JS.API.STREAM.INFO." (nats-name stream))))
+  (api conn (str "$JS.API.STREAM.INFO." stream)))
 
 (defn stream-names
   "Returns names of JetStream streams matching `subject`."
@@ -201,14 +195,12 @@
 
 (defn- ensure-consumer!
   [conn stream consumer config]
-  (let [stream (nats-name stream)
-        consumer (nats-name consumer)]
-    (api conn (str "$JS.API.CONSUMER.CREATE." stream "." consumer)
-         {"stream_name" stream
-          "config" (merge {"durable_name" consumer
-                           "ack_policy" "explicit"}
-                          config)})
-    consumer))
+  (api conn (str "$JS.API.CONSUMER.CREATE." stream "." consumer)
+       {"stream_name" stream
+        "config" (merge {"durable_name" consumer
+                         "ack_policy" "explicit"}
+                        config)})
+  consumer)
 
 (defn- normalize-queues
   [queues]
@@ -219,7 +211,7 @@
 
 (defn- default-consumer-name
   [stream]
-  (str (nats-name stream) "_consumers"))
+  (str stream "_consumers"))
 
 (defn- setup-queue!
   [conn queue opts ack-wait-ms]
@@ -392,10 +384,10 @@
 
 (defn- subscribe-pull!
   [conn subject handler {:keys [stream durable ack-wait filter pull-timeout raw]}]
-  (let [stream (nats-name (or stream (stream-for-subject conn subject)))
+  (let [stream (or stream (stream-for-subject conn subject))
         durable (cond
                   (true? durable) (default-consumer-name stream)
-                  (string? durable) (nats-name durable)
+                  (string? durable) durable
                   :else durable)]
     (when-not durable
       (throw (ex-info "Durable consumer name is required for pull subscriptions"
@@ -462,7 +454,7 @@
 
 (defn- subscribe-push!
   [conn subject handler {:keys [stream deliver-policy raw]}]
-  (let [stream (nats-name (or stream (stream-for-subject conn subject)))
+  (let [stream (or stream (stream-for-subject conn subject))
         sid (str "_INBOX." (random-uuid))
         policy (cond
                  (keyword? deliver-policy) (str/replace (name deliver-policy) "-" "_")
