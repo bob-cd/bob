@@ -174,22 +174,22 @@
       (respond (f/message err) 500))))
 
 (defn pipeline-pause-unpause
-  [pause?
+  [pause
    {{{:keys [group name]} :path} :parameters
     db :db
     {producer :producer} :stream}]
   (f/try-all [data (pipeline-data db group name)
               _ (when-not data
                   (f/fail :not-found))
-              changed (if pause?
+              changed (if pause
                         (assoc data :paused true)
                         (dissoc data :paused))
               _ (store/kv-put db store/pipeline-bucket (str group ":" name) changed)
               _ (ev/emit producer
                          {:type "Normal"
                           :kind "Pipeline"
-                          :reason (if pause? "PipelinePaused" "PipelineUnpaused")
-                          :message (format "Pipeline %s/%s %s" group name (if pause? "paused" "unpaused"))})]
+                          :reason (if pause "PipelinePaused" "PipelineUnpaused")
+                          :message (format "Pipeline %s/%s %s" group name (if pause "paused" "unpaused"))})]
     (respond "Ok")
     (f/when-failed [err]
       (if (= :not-found (f/message err))

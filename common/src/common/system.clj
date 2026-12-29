@@ -66,7 +66,7 @@
                              :name (or node-id "bob")
                              :queues (:queues conf)
                              :ack-wait (:ack-wait conf)
-                             :broadcast? false}))
+                             :broadcast false}))
         subscriptions (:subscriptions conf)]
     (log/info "Connected to NATS queue")
     (doseq [[queue subscriber] subscriptions]

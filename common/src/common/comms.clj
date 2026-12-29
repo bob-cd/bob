@@ -49,9 +49,9 @@
     :else (.getBytes ^String (json/write-str v) "UTF-8")))
 
 (defn- decode
-  [^bytes body raw?]
+  [^bytes body raw]
   (let [s (if body (String. body "UTF-8") "")]
-    (if raw?
+    (if raw
       s
       (try
         (json/read-str s :key-fn keyword)
@@ -82,7 +82,7 @@
                {:status status
                 :headers (get-in frame [:headers :headers])}))))
 
-(defn- rpc
+(defn- request
   "Sends a request to `subject` and returns the raw reply frame or :timeout."
   [conn subject body timeout-ms]
   (let [inbox (str "_INBOX." (random-uuid))
@@ -109,7 +109,7 @@
    (api conn subject nil))
   ([conn subject payload]
    (let [body (as-bytes payload)
-         frame (rpc conn subject body (::timeout conn))]
+         frame (request conn subject body (::timeout conn))]
      (when (= :timeout frame)
        (throw (ex-info "JetStream API request timed out"
                        {:subject subject
@@ -127,7 +127,7 @@
 (defn- put-ack
   "Publishes a payload to a JetStream subject and waits for the PubAck."
   [conn subject payload]
-  (let [frame (rpc conn subject (as-bytes payload) (::timeout conn))]
+  (let [frame (request conn subject (as-bytes payload) (::timeout conn))]
     (when (= :timeout frame)
       (throw (ex-info "Timed out waiting for publish acknowledgement"
                       {:subject subject})))
@@ -271,14 +271,14 @@
                         consumer <stream>_consumers.
                         opts: :subjects, :consumer, :ack-wait (ms), :max-age (ns)
   - :ack-wait           default ack wait in ms for queue consumers
-  - :broadcast?         whether to set up the broadcast stream, defaults to true
+  - :broadcast          whether to set up the broadcast stream, defaults to true
   - :broadcast-stream   name of the broadcast stream, defaults to \"bob_broadcast\"
   - :broadcast-subjects subject patterns stored in the broadcast stream
   - :broadcast-subject  subject used by 2-arity `broadcast`, defaults to \"bob.events\"
   - :retention-days     retention for broadcast messages in days, defaults to 7
   - :verify-tls, :ca-certs, :ssl-context TLS options forwarded to claxon"
-  [{:keys [urls timeout ack-wait broadcast? broadcast-subject broadcast-subjects]
-    :or {broadcast? true}
+  [{:keys [timeout ack-wait broadcast broadcast-subject broadcast-subjects]
+    :or {broadcast true}
     :as opts}]
   (let [conn (nats/connect (connect-opts opts))
         conn (assoc conn
@@ -295,7 +295,7 @@
     (try
       (doseq [[queue queue-opts] (normalize-queues (:queues opts))]
         (setup-queue! conn queue queue-opts (::ack-wait conn)))
-      (when broadcast?
+      (when broadcast
         (setup-broadcast! conn opts))
       conn
       (catch Throwable t

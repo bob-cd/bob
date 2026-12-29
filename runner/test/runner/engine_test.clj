@@ -108,7 +108,7 @@
           _ (start id)
           _ (Thread/sleep 2000)
           status (e/status-of id)]
-      (is (= {:running? false
+      (is (= {:running false
               :exit-code 0}
              status))
       (e/delete-container id)))
@@ -156,7 +156,7 @@
           _ (Thread/sleep 2000)
           _ (e/kill-container id)
           status (e/status-of id)]
-      (is (not (:running? status)))
+      (is (not (:running status)))
       (e/delete-container id)))
   (e/delete-image image))
 
