@@ -150,7 +150,7 @@
                       :bob.pipeline.run/started-at
                       :bob.pipeline.run/completed-at]))
 
-(spec/def :bob.command.pipelne-start/type #{"pipeline/start"})
+(spec/def :bob.command.pipeline-start/type #{"pipeline/start"})
 
 (spec/def :bob.command.pipeline-start/run-id :bob.pipeline.run/run-id)
 
