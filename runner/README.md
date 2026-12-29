@@ -27,6 +27,8 @@ This provides a general enough, containerised and ephemeral execution environmen
 | BOB_STREAM_SUBJECT            | bob.events            |
 | BOB_STREAM_URL                | nats://localhost:4222 |
 | BOB_STREAM_RETENTION_DAYS     | 7                     |
+| BOB_RUNNER_KIND               | container             |
+| BOB_RUNNER_RETRY_DELAY        | 2000                  |
 | CONTAINER_ENGINE_URL          | http://localhost:8080 |
 
 ## Building and Running

@@ -9,7 +9,7 @@
                     :timeout #long #or [#env BOB_HEALTH_CHECK_FREQ 10000]}
  :bob/queue-conn {:url #or [#env BOB_QUEUE_URL "nats://localhost:4222"]
                   :timeout #long #or [#env BOB_COMMS_TIMEOUT 10000]}
- :bob/queue-conf {:queues {"bob.dlq" {}}}
+ :bob/queue-conf {:queues {"bob_container_jobs" {}}}
  :bob/stream-conf {:name #or [#env BOB_STREAM_NAME "bob_broadcast"]
                    :subject #or [#env BOB_STREAM_SUBJECT "bob.events"]
                    :url #or [#env BOB_STREAM_URL "nats://localhost:4222"]

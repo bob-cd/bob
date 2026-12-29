@@ -8,7 +8,6 @@
   (:require
    [aero.core :as aero]
    [apiserver.healthcheck :as hc]
-   [apiserver.runs :as r]
    [apiserver.server :as s]
    [clojure.java.io :as io]
    [clojure.tools.logging :as log]
@@ -18,19 +17,6 @@
    [s-exp.hirundo :as srv])
   (:import
    [java.util.concurrent Executors Future]))
-
-(defmethod ig/init-key
-  :apiserver/queue-config
-  [_ {:keys [queue database stream]}]
-  (merge-with merge queue
-              {:subscriptions
-               {"bob.dlq" (fn [conn]
-                            (fn [msg meta]
-                              (r/retry {:database database
-                                        :stream stream}
-                                       conn
-                                       msg
-                                       meta)))}}))
 
 (defmethod ig/init-key
   :apiserver/server

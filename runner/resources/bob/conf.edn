@@ -15,7 +15,12 @@
  :runner/queue-config {:database #ig/ref :bob/storage
                        :queue #ref [:common :bob/queue-conf]
                        :stream #ig/ref :bob/stream
-                       :node-id #ig/ref :bob/node-id}
+                       :kind #or [#env BOB_RUNNER_KIND "container"]
+                       :retry-delay #long #or [#env BOB_RUNNER_RETRY_DELAY 2000]}
+ :runner/control {:queue #ig/ref :bob/queue
+                  :database #ig/ref :bob/storage
+                  :stream #ig/ref :bob/stream
+                  :node-id #ig/ref :bob/node-id}
  :runner/heartbeat {:db #ig/ref :bob/storage
                     :freq #ref [:common :bob/health-check-freq]
                     :node-id #ig/ref :bob/node-id}}

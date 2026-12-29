@@ -199,19 +199,21 @@
       (ack-fn)
       (comms/ack conn meta))))
 
-(defn- reject!
-  [conn data meta]
-  (try
-    (comms/publish conn "bob.dlq" data)
-    (ack! conn meta)
-    (catch Throwable e
-      (log/error e "Could not send rejected message to DLQ")
-      (try
-        (when (and conn meta (or (:nack meta) (:reply-to meta)))
-          (if-let [nack-fn (:nack meta)]
-            (nack-fn)
-            (comms/nack conn meta)))
-        (catch Throwable _ nil)))))
+(defn- nack!
+  ([conn meta]
+   (nack! conn meta nil))
+  ([conn meta opts]
+   (when (and conn meta (or (:nack meta) (:reply-to meta)))
+     (try
+       (if-let [nack-fn (:nack meta)]
+         (if opts
+           (nack-fn opts)
+           (nack-fn))
+         (if opts
+           (comms/nack conn meta opts)
+           (comms/nack conn meta)))
+       (catch Throwable e
+         (log/warn e "Could not negatively acknowledge message"))))))
 
 (defn- start*
   [{:keys [database stream logger-url] :as config} queue-chan group name run-id meta]
@@ -276,8 +278,11 @@
 (defn start
   "Attempts to asynchronously start a pipeline by group and name.
 
-  Rejects it if there isn't any capacity on the current runner."
-  [{:keys [database stream] :as config} queue-chan {:keys [group name run-id logger] :as data} meta]
+  Delays redelivery if there isn't any capacity on the current runner."
+  [{:keys [database stream retry-delay] :as config}
+   queue-chan
+   {:keys [group name run-id logger] :as data}
+   meta]
   (if-not (spec/valid? :bob.command.pipeline-start/data data)
     (do (log/error "Invalid pipeline start command: " data)
         (ack! queue-chan meta))
@@ -294,7 +299,7 @@
                run-ref)
         run-ref)
       (let [msg (format "Rejected run %s due to insufficient capacity" run-id)]
-        (reject! queue-chan data meta)
+        (nack! queue-chan meta {:delay-ms (or retry-delay 2000)})
         (log/warn msg)
         (ev/emit (:producer stream)
                  {:kind "Pipeline"

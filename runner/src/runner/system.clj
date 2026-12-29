@@ -9,6 +9,7 @@
    [aero.core :as aero]
    [clojure.java.io :as io]
    [clojure.tools.logging :as log]
+   [common.comms :as comms]
    [common.dispatch :as d]
    [common.heartbeat :as hb]
    [common.system :as cs]
@@ -18,8 +19,13 @@
    [java.util.concurrent Future]))
 
 (def ^:private routes
-  {"pipeline/start" p/start
-   "pipeline/stop" p/stop})
+  {"pipeline/start" p/start})
+
+(def ^:private control-routes
+  {"pipeline/stop" p/stop})
+
+(def ^:private kind->queue
+  {"container" comms/default-container-jobs-queue})
 
 (def config
   (-> "bob/conf.edn"
@@ -29,15 +35,32 @@
 
 (defmethod ig/init-key
   :runner/queue-config
-  [_ {:keys [queue node-id] :as config}]
+  [_ {:keys [queue kind] :as config}]
   (let [subscriber (fn [conn]
                      (d/queue-msg-subscriber config routes conn))
-        jobs-queue (str "bob.jobs." node-id)]
+        kind-name (if (keyword? kind) (name kind) (str kind))
+        jobs-queue (or (get kind->queue kind-name)
+                       (throw (ex-info (str "Unsupported runner kind: " kind)
+                                       {:kind kind})))]
     (merge-with merge
                 queue
-                {:queues {jobs-queue {:subjects [jobs-queue]}}
-                 :subscriptions {jobs-queue subscriber}
-                 :delete-streams [jobs-queue]})))
+                {:queues {jobs-queue {}}
+                 :subscriptions {jobs-queue subscriber}})))
+
+(defmethod ig/init-key
+  :runner/control
+  [_ {:keys [queue node-id] :as config}]
+  (let [conn (:chan queue)
+        handler (d/queue-msg-subscriber (select-keys config [:database :stream])
+                                        control-routes
+                                        conn)
+        sid (comms/sub conn (comms/control-subject node-id) handler {})]
+    {:conn conn :sid sid}))
+
+(defmethod ig/halt-key!
+  :runner/control
+  [_ {:keys [conn sid]}]
+  (comms/unsub conn sid))
 
 (defmethod ig/init-key
   :runner/heartbeat

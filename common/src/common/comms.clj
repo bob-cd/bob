@@ -12,6 +12,7 @@
   - replayable fan-out/broadcast streams backed by JetStream limit streams
 
   All public functions take the conn returned by `setup`."
+  (:refer-clojure :exclude [send])
   (:require
    [claxon.client :as nats]
    [clojure.data.json :as json]
@@ -29,6 +30,15 @@
 (def default-broadcast-stream "bob_broadcast")
 
 (def default-broadcast-subject "bob.events")
+
+(def default-container-jobs-queue "bob_container_jobs")
+
+(def control-subject-prefix "bob.control")
+
+(defn control-subject
+  "Returns the core NATS control subject for `node-id`."
+  [node-id]
+  (str control-subject-prefix "." node-id))
 
 (defn- nats-name
   "NATS stream/consumer names only allow alphanumerics, dashes and underscores."
@@ -142,6 +152,16 @@
   [conn subject payload]
   (put-ack conn subject payload))
 
+(defn send
+  "Publishes `payload` to `subject` over core NATS without JetStream acknowledgement.
+
+  Maps and other EDN values are JSON encoded; strings and byte arrays are sent raw."
+  [conn subject payload]
+  (nats/invoke conn {:op "PUB"
+                     :args {:subject subject}
+                     :payloads {:body (as-bytes payload)}})
+  nil)
+
 (defn broadcast
   "Publishes an event to the broadcast stream for fan-out and replay.
 
@@ -178,11 +198,6 @@
   "Returns names of JetStream streams matching `subject`."
   [conn subject]
   (:streams (api conn "$JS.API.STREAM.NAMES" {"subject" subject})))
-
-(defn delete-stream
-  "Deletes the JetStream stream named `stream`, if it exists."
-  [conn stream]
-  (api conn (str "$JS.API.STREAM.DELETE." (nats-name stream))))
 
 (defn- ensure-consumer!
   [conn stream consumer config]
@@ -327,14 +342,21 @@
     meta))
 
 (defn nack
-  "Negatively acknowledges a JetStream message so it gets redelivered."
-  [conn meta]
-  (let [reply-to (ack-subject meta)]
-    (when reply-to
-      (nats/invoke conn {:op "PUB"
-                         :args {:subject reply-to}
-                         :payloads {:body "-NAK"}}))
-    meta))
+  "Negatively acknowledges a JetStream message so it gets redelivered.
+
+  With opts `{:delay-ms n}` asks NATS to wait `n` milliseconds before redelivery."
+  ([conn meta]
+   (nack conn meta nil))
+  ([conn meta {:keys [delay-ms]}]
+   (let [reply-to (ack-subject meta)
+         body (if delay-ms
+                (str "-NAK " (json/write-str {:delay (* delay-ms 1000000)}))
+                "-NAK")]
+     (when reply-to
+       (nats/invoke conn {:op "PUB"
+                          :args {:subject reply-to}
+                          :payloads {:body body}}))
+     meta)))
 
 (defn- message-meta
   [conn frame extras]
@@ -345,7 +367,9 @@
            extras
            (when reply-to
              {:ack #(ack conn reply-to)
-              :nack #(nack conn reply-to)}))))
+              :nack (fn
+                      ([] (nack conn reply-to))
+                      ([opts] (nack conn reply-to opts)))}))))
 
 (defn- invoke-queued-handler
   [conn handler frame {:keys [raw] :as extras}]
@@ -500,7 +524,7 @@
   acking or nacking the message. For other subscriptions no ack is required.
 
   Options:
-  - :durable        durable pull consumer name (or true for <stream>.consumers).
+  - :durable        durable pull consumer name (or true for <stream>_consumers).
                     Uses a JetStream workqueue/stream and runs a background pull loop.
   - :stream         JetStream stream name; looked up from the subject if omitted
   - :filter         filter subject for the pull consumer
@@ -564,17 +588,17 @@
 
 (comment
   (def conn (setup {:urls ["nats://localhost:4222"]
-                    :queues ["bob.jobs"]}))
+                    :queues [default-container-jobs-queue]}))
 
   (ping conn)
 
-  (def sub-id (sub conn "bob.jobs"
+  (def sub-id (sub conn default-container-jobs-queue
                    (fn [msg meta]
                      (println "got:" msg)
                      (ack conn meta))
                    {:durable true}))
 
-  (publish conn "bob.jobs" {:hello "world"})
+  (publish conn default-container-jobs-queue {:hello "world"})
 
   (unsub conn sub-id)
 

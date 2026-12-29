@@ -10,11 +10,8 @@
  :bob/stream #ref [:common :bob/stream-conf]
  :bob/queue {:url #ref [:common :bob/queue-conn :url]
              :timeout #ref [:common :bob/queue-conn :timeout]
-             :conf #ig/ref :apiserver/queue-config
+             :conf #ref [:common :bob/queue-conf]
              :node-id #ig/ref :bob/node-id}
- :apiserver/queue-config {:database #ig/ref :bob/storage
-                          :queue #ref [:common :bob/queue-conf]
-                          :stream #ig/ref :bob/stream}
  :apiserver/server {:host #or [#env BOB_API_HOST "0.0.0.0"]
                     :port #long #or [#env BOB_API_PORT 7777]
                     :database #ig/ref :bob/storage

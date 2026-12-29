@@ -6,6 +6,7 @@
 
 (ns apiserver.metrics
   (:require
+   [clojure.string :as str]
    [common.comms :as comms]
    [common.store :as store]
    [failjure.core :as f]
@@ -33,7 +34,8 @@
 
 (defn job-queues
   [conn]
-  (comms/stream-names conn "bob.jobs.>"))
+  (->> (comms/stream-names conn ">")
+       (filter #(str/ends-with? % "_jobs"))))
 
 (defn queued-messages
   [conn stream]

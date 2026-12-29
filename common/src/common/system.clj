@@ -83,13 +83,8 @@
 
 (defmethod ig/halt-key!
   :bob/queue
-  [_ {:keys [conn conf]}]
+  [_ {:keys [conn]}]
   (log/info "Disconnecting Queue")
-  (doseq [stream (:delete-streams conf)]
-    (try
-      (comms/delete-stream conn stream)
-      (catch Throwable e
-        (log/warn e (str "Could not delete queue stream " stream)))))
   (comms/close conn))
 
 (defmethod ig/init-key
