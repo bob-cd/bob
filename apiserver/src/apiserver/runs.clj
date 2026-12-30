@@ -11,8 +11,10 @@
    [common.events :as ev]))
 
 (defn dispatch-start
-  [_db conn producer {:keys [group name logger]} run-id runner-type]
-  (let [jobs-queue (comms/jobs-queue runner-type)
+  [_db conn producer {:keys [group name logger]} run-id metadata]
+  (let [runner-type (or (:runner/type metadata)
+                        comms/default-runner-type)
+        jobs-queue (comms/jobs-queue runner-type)
         cmd {:type "pipeline/start"
              :group group
              :name name

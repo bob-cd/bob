@@ -151,8 +151,7 @@
                           producer
                           (assoc data :logger logger)
                           run-id
-                          (or (:runner/type metadata)
-                              comms/default-runner-type))
+                          metadata)
         (respond run-id)))
     (f/when-failed [err]
       (if (= :not-found (f/message err))
