@@ -423,9 +423,8 @@
 
 (defn metrics
   [{queue :queue
-    db :db
-    queue-conn-opts :queue-conn-opts}]
-  (f/try-all [metrics (metrics/collect-metrics queue db queue-conn-opts)]
+    db :db}]
+  (f/try-all [metrics (metrics/collect-metrics queue db)]
     {:status 200
      :headers {"Content-Type" "text/plain"}
      :body metrics}

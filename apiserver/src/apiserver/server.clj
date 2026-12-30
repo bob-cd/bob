@@ -20,15 +20,14 @@
    [reitit.ring :as ring]))
 
 (defn system-interceptor
-  [db queue queue-conn-opts stream]
+  [db queue stream]
   {:enter #(-> %
                (assoc-in [:request :db] db)
                (assoc-in [:request :queue] queue)
-               (assoc-in [:request :queue-conn-opts] queue-conn-opts)
                (assoc-in [:request :stream] stream))})
 
 (defn server
-  [database queue queue-conn-opts stream]
+  [database queue stream]
   (http/ring-handler
    (http/router (-> "bob/api.yaml"
                     io/resource
@@ -44,7 +43,7 @@
                                        (coercion/coerce-exceptions-interceptor)
                                        (coercion/coerce-response-interceptor)
                                        (coercion/coerce-request-interceptor)
-                                       (system-interceptor database queue queue-conn-opts stream)]}})
+                                       (system-interceptor database queue stream)]}})
    (ring/routes
     (ring/create-default-handler
      {:not-found (constantly {:status 404

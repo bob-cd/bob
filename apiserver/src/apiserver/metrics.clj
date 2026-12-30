@@ -42,7 +42,7 @@
   (get-in (comms/stream-info conn stream) [:state :messages] 0))
 
 (defn collect-metrics
-  [queue db _queue-conn-opts]
+  [queue db]
   (f/try-all [_ (->> (job-queues queue)
                      (map #(queued-messages queue %))
                      (reduce + 0)

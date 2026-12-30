@@ -24,7 +24,6 @@
   (log/info "Starting APIServer")
   (let [server (srv/start! {:http-handler (s/server database
                                                     (:chan queue)
-                                                    nil
                                                     stream)
                             :host host
                             :port port})]
