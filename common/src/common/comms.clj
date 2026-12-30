@@ -110,10 +110,10 @@
           (nats/invoke conn {:op "UNSUB" :args {:sid inbox}})
           (catch Exception _ nil))))))
 
-(defn- api
+(defn- js-api
   "Makes a JetStream API request and returns the parsed response, throwing on errors."
   ([conn subject]
-   (api conn subject nil))
+   (js-api conn subject nil))
   ([conn subject payload]
    (let [body (as-bytes payload)
          frame (request conn subject body (::timeout conn))]
@@ -175,7 +175,7 @@
 
 (defn- stream-for-subject
   [conn subject]
-  (let [resp (api conn "$JS.API.STREAM.NAMES" {"subject" subject})
+  (let [resp (js-api conn "$JS.API.STREAM.NAMES" {"subject" subject})
         stream (first (:streams resp))]
     (when-not stream
       (throw (ex-info (str "No JetStream stream found for subject " subject)
@@ -184,37 +184,30 @@
 
 (defn- ensure-stream!
   [conn stream config]
-  (api conn (str "$JS.API.STREAM.CREATE." stream)
-       (merge {"name" stream
-               "storage" "file"}
-              config))
+  (js-api conn (str "$JS.API.STREAM.CREATE." stream)
+          (merge {"name" stream
+                  "storage" "file"}
+                 config))
   stream)
 
 (defn stream-info
   "Returns the JetStream info map for `stream`, including its `:state`."
   [conn stream]
-  (api conn (str "$JS.API.STREAM.INFO." stream)))
+  (js-api conn (str "$JS.API.STREAM.INFO." stream)))
 
 (defn stream-names
   "Returns names of JetStream streams matching `subject`."
   [conn subject]
-  (:streams (api conn "$JS.API.STREAM.NAMES" {"subject" subject})))
+  (:streams (js-api conn "$JS.API.STREAM.NAMES" {"subject" subject})))
 
 (defn- ensure-consumer!
   [conn stream consumer config]
-  (api conn (str "$JS.API.CONSUMER.CREATE." stream "." consumer)
-       {"stream_name" stream
-        "config" (merge {"durable_name" consumer
-                         "ack_policy" "explicit"}
-                        config)})
+  (js-api conn (str "$JS.API.CONSUMER.CREATE." stream "." consumer)
+          {"stream_name" stream
+           "config" (merge {"durable_name" consumer
+                            "ack_policy" "explicit"}
+                           config)})
   consumer)
-
-(defn- normalize-queues
-  [queues]
-  (cond
-    (map? queues) queues
-    (sequential? queues) (into {} (map (fn [q] [q {}]) queues))
-    :else {}))
 
 (defn- default-consumer-name
   [stream]
@@ -273,9 +266,9 @@
   - :urls               NATS URL(s), a vector or comma separated string
   - :timeout            request timeout in ms, defaults to 5000
   - :name               client name, defaults to \"bob\"
-  - :queues             queue names (coll) or name -> opts map. Each queue gets a
-                        workqueue stream with subjects [queue queue.>] and a pull
-                        consumer <stream>_consumers.
+  - :queues             map of queue name to opts. Each queue gets a workqueue
+                        stream with subjects [queue queue.>] and a pull consumer
+                        <stream>_consumers.
                         opts: :subjects, :consumer, :ack-wait (ms), :max-age (ns)
   - :ack-wait           default ack wait in ms for queue consumers
   - :broadcast          whether to set up the broadcast stream, defaults to true
@@ -300,7 +293,7 @@
                                             default-broadcast-subject)
                     ::subs (atom {}))]
     (try
-      (doseq [[queue queue-opts] (normalize-queues (:queues opts))]
+      (doseq [[queue queue-opts] (:queues opts)]
         (setup-queue! conn queue queue-opts (::ack-wait conn)))
       (when broadcast
         (setup-broadcast! conn opts))
@@ -470,14 +463,14 @@
         h-hmsg (nats/add-handler conn invoke-handler {:op "HMSG" :args {:sid sid}})]
     (nats/invoke conn {:op "SUB" :args {:subject sid :sid sid}})
     (try
-      (let [resp (api conn
-                      (str "$JS.API.CONSUMER.CREATE." stream)
-                      {"stream_name" stream
-                       "config" {"deliver_subject" sid
-                                 "deliver_policy" policy
-                                 "ack_policy" "none"
-                                 "replay_policy" "instant"
-                                 "filter_subject" subject}})]
+      (let [resp (js-api conn
+                         (str "$JS.API.CONSUMER.CREATE." stream)
+                         {"stream_name" stream
+                          "config" {"deliver_subject" sid
+                                    "deliver_policy" policy
+                                    "ack_policy" "none"
+                                    "replay_policy" "instant"
+                                    "filter_subject" subject}})]
         {:type :push
          :sid sid
          :handlers [h-msg h-hmsg]
@@ -561,11 +554,11 @@
                         (when (and (= :push (:type subscription))
                                    (:consumer subscription))
                           (try
-                            (api conn
-                                 (str "$JS.API.CONSUMER.DELETE."
-                                      (:stream subscription)
-                                      "."
-                                      (:consumer subscription)))
+                            (js-api conn
+                                    (str "$JS.API.CONSUMER.DELETE."
+                                         (:stream subscription)
+                                         "."
+                                         (:consumer subscription)))
                             (catch Exception _ nil))))))
     nil))
 
@@ -580,7 +573,7 @@
 
 (comment
   (def conn (setup {:urls ["nats://localhost:4222"]
-                    :queues [default-container-jobs-queue]}))
+                    :queues {default-container-jobs-queue {}}}))
 
   (ping conn)
 
