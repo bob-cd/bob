@@ -25,4 +25,5 @@
   (set-agent-send-off-executor! (Executors/newVirtualThreadPerTaskExecutor))
   (.addShutdownHook (Runtime/getRuntime)
                     (.unstarted (Thread/ofVirtual) shutdown!))
-  (system/start))
+  (system/start)
+  @(promise))

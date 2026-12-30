@@ -226,11 +226,11 @@
                              w (io/writer output-stream)]
                    (try
                      (loop []
-                       (let [line (BufferedReader/.readLine r)]
+                       (when-let [line (BufferedReader/.readLine r)]
                          (doto w
                            (.write (str line \newline)) ; need the \newline to signal end of chunk
-                           (.flush)))
-                       (recur))
+                           (.flush))
+                         (recur)))
                      (catch Exception _
                        (InputStream/.close body)
                        (OutputStream/.close output-stream)))))))}

@@ -14,7 +14,7 @@
    [common.heartbeat :as hb]
    [common.system :as cs]
    [integrant.core :as ig]
-   [s-exp.hirundo :as srv])
+   [s-exp.enso :as srv])
   (:import
    [java.util.concurrent Executors Future]))
 
@@ -22,11 +22,8 @@
   :apiserver/server
   [_ {:keys [host port database queue stream]}]
   (log/info "Starting APIServer")
-  (let [server (srv/start! {:http-handler (s/server database
-                                                    (:chan queue)
-                                                    stream)
-                            :host host
-                            :port port})]
+  (let [server (srv/run-server (s/server database (:chan queue) stream)
+                               {:host host :port port})]
     (log/infof "Listening on %d" port)
     server))
 
@@ -34,7 +31,7 @@
   :apiserver/server
   [_ server]
   (log/info "Stopping APIServer")
-  (srv/stop! server))
+  (srv/stop server))
 
 (defmethod ig/init-key
   :apiserver/heartbeat
