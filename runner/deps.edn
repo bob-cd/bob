@@ -10,7 +10,7 @@
         common/common {:local/root "../common"}
         failjure/failjure {:mvn/version "2.3.70"}
         integrant/integrant {:mvn/version "1.0.1"}
-        io.github.lispyclouds/contajners {:git/sha "510ae9c808d1dfbdc7d377d34cd2b10c9571d604"}
+        io.github.lispyclouds/contajners {:git/sha "19bd753f0ffb19f6547ba01428da3cb19f79a83e"}
         org.babashka/http-client {:mvn/version "0.4.27"}
         org.clojure/clojure {:mvn/version "1.12.8"}
         org.clojure/data.json {:mvn/version "2.5.2"}
