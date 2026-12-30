@@ -8,7 +8,7 @@
  :bob/node-id {:node-type "bob/runner"}
  :bob/storage #ref [:common :bob/storage-conn]
  :bob/stream #ref [:common :bob/stream-conf]
- :bob/queue {:url #ref [:common :bob/queue-conn :url]
+ :bob/queue {:urls #ref [:common :bob/queue-conn :urls]
              :timeout #ref [:common :bob/queue-conn :timeout]
              :conf #ig/ref :runner/queue-config
              :node-id #ig/ref :bob/node-id}
@@ -23,4 +23,5 @@
                   :node-id #ig/ref :bob/node-id}
  :runner/heartbeat {:db #ig/ref :bob/storage
                     :freq #ref [:common :bob/health-check-freq]
+                    :stale-cutoff-factor #ref [:common :bob/stale-cutoff-factor]
                     :node-id #ig/ref :bob/node-id}}

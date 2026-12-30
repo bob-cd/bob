@@ -194,26 +194,16 @@
 
 (defn- ack!
   [conn meta]
-  (when (and conn meta (or (:ack meta) (:reply-to meta)))
-    (if-let [ack-fn (:ack meta)]
-      (ack-fn)
-      (comms/ack conn meta))))
+  (comms/ack conn meta))
 
 (defn- nack!
   ([conn meta]
    (nack! conn meta nil))
   ([conn meta opts]
-   (when (and conn meta (or (:nack meta) (:reply-to meta)))
-     (try
-       (if-let [nack-fn (:nack meta)]
-         (if opts
-           (nack-fn opts)
-           (nack-fn))
-         (if opts
-           (comms/nack conn meta opts)
-           (comms/nack conn meta)))
-       (catch Throwable e
-         (log/warn e "Could not negatively acknowledge message"))))))
+   (try
+     (comms/nack conn meta opts)
+     (catch Throwable e
+       (log/warn e "Could not negatively acknowledge message")))))
 
 (defn- start*
   [{:keys [database stream logger-url] :as config} queue-chan group name run-id meta]

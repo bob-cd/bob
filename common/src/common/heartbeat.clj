@@ -24,12 +24,13 @@
            extras)))
 
 (defn beat-it
-  [db timeout node-id & {:as extra-data}]
+  [db timeout node-id stale-cutoff-factor & {:as extra-data}]
   (f/try-all [now (System/currentTimeMillis)
               node-info {node-id (assoc (get-node-info extra-data) :last-seen now)}
               cluster (-> (store/kv-get db store/cluster-bucket "info")
                           (get :data {}))
-              stale-cutoff (- now (* 3 (max 1 timeout)))
+              stale-cutoff (- now (* (max 1 stale-cutoff-factor)
+                                     (max 1 timeout)))
               cleaned (into {}
                             (filter (fn [[_ info]]
                                       (>= (or (:last-seen info) 0) stale-cutoff)))

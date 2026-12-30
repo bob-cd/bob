@@ -12,10 +12,7 @@
 (defn- discard!
   [conn meta]
   (try
-    (when (and conn meta (or (:ack meta) (:reply-to meta)))
-      (if-let [ack-fn (:ack meta)]
-        (ack-fn)
-        (comms/ack conn meta)))
+    (comms/ack conn meta)
     (catch Throwable e
       (log/warn e "Could not acknowledge message"))))
 

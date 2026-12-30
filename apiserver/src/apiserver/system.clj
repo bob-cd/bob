@@ -38,8 +38,11 @@
 
 (defmethod ig/init-key
   :apiserver/heartbeat
-  [_ {:keys [db freq node-id]}]
-  (hb/schedule #(hb/beat-it db freq node-id)
+  [_ {:keys [db freq node-id stale-cutoff-factor]}]
+  (hb/schedule #(hb/beat-it db
+                            freq
+                            node-id
+                            stale-cutoff-factor)
                "heartbeat"
                freq))
 

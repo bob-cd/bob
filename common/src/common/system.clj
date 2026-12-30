@@ -59,11 +59,11 @@
 
 (defmethod ig/init-key
   :bob/queue
-  [_ {:keys [url urls timeout conf node-id]}]
+  [_ {:keys [urls timeout conf node-id]}]
   (let [conn (try-connect
-              #(comms/setup {:urls (or urls url)
+              #(comms/setup {:urls urls
                              :timeout timeout
-                             :name (or node-id "bob")
+                             :name node-id
                              :queues (:queues conf)
                              :ack-wait (:ack-wait conf)
                              :broadcast false}))

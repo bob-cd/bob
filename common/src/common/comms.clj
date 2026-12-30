@@ -358,21 +358,15 @@
      meta)))
 
 (defn- message-meta
-  [conn frame extras]
-  (let [reply-to (get-in frame [:args :reply-to])]
-    (merge {:subject (get-in frame [:args :subject])
-            :reply-to reply-to
-            :headers (get-in frame [:headers :headers])}
-           extras
-           (when reply-to
-             {:ack #(ack conn reply-to)
-              :nack (fn
-                      ([] (nack conn reply-to))
-                      ([opts] (nack conn reply-to opts)))}))))
+  [frame extras]
+  (merge {:subject (get-in frame [:args :subject])
+          :reply-to (get-in frame [:args :reply-to])
+          :headers (get-in frame [:headers :headers])}
+         extras))
 
 (defn- invoke-queued-handler
   [conn handler frame {:keys [raw] :as extras}]
-  (let [meta (message-meta conn frame extras)
+  (let [meta (message-meta frame extras)
         data (decode (:body frame) raw)]
     (future
       (try
@@ -470,7 +464,7 @@
         invoke-handler (fn [frame _conn]
                          (try
                            (handler (decode (:body frame) raw)
-                                    (message-meta conn frame {:stream stream :subject subject}))
+                                    (message-meta frame {:stream stream :subject subject}))
                            (catch Throwable e
                              (log/error e "Error handling broadcast message"))))
         h-msg (nats/add-handler conn invoke-handler {:op "MSG" :args {:sid sid}})
@@ -501,7 +495,7 @@
         invoke-handler (fn [frame _conn]
                          (try
                            (handler (decode (:body frame) raw)
-                                    (message-meta conn frame {}))
+                                    (message-meta frame {}))
                            (catch Throwable e
                              (log/error e "Error handling message"))))
         h-msg (nats/add-handler conn invoke-handler {:op "MSG" :args {:sid sid}})
@@ -518,9 +512,9 @@
   "Subscribes to messages on `subject`.
 
   The handler is called as (handler data meta). `data` is the JSON decoded payload
-  (or the raw string if it isn't JSON). For durable/pull subscriptions, meta has
-  `:ack` and `:nack` functions plus `:reply-to`; the handler is responsible for
-  acking or nacking the message. For other subscriptions no ack is required.
+  (or the raw string if it isn't JSON). For durable/pull subscriptions, meta
+  includes `:reply-to`; use `ack` or `nack` with it to acknowledge or negatively
+  acknowledge the message. For other subscriptions no ack is required.
 
   Options:
   - :durable        durable pull consumer name (or true for <stream>_consumers).

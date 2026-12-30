@@ -59,10 +59,11 @@
 
 (defmethod ig/init-key
   :runner/heartbeat
-  [_ {:keys [db freq node-id]}]
+  [_ {:keys [db freq node-id stale-cutoff-factor]}]
   (hb/schedule #(hb/beat-it db
                             freq
                             node-id
+                            stale-cutoff-factor
                             :bob/runs
                             (-> p/node-state
                                 deref

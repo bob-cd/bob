@@ -8,7 +8,7 @@
  :bob/node-id {:node-type "bob/apiserver"}
  :bob/storage #ref [:common :bob/storage-conn]
  :bob/stream #ref [:common :bob/stream-conf]
- :bob/queue {:url #ref [:common :bob/queue-conn :url]
+ :bob/queue {:urls #ref [:common :bob/queue-conn :urls]
              :timeout #ref [:common :bob/queue-conn :timeout]
              :conf #ref [:common :bob/queue-conf]
              :node-id #ig/ref :bob/node-id}
@@ -19,6 +19,7 @@
                     :stream #ig/ref :bob/stream}
  :apiserver/heartbeat {:db #ig/ref :bob/storage
                        :freq #ref [:common :bob/health-check-freq]
+                       :stale-cutoff-factor #ref [:common :bob/stale-cutoff-factor]
                        :node-id #ig/ref :bob/node-id}
  :apiserver/healthcheck {:queue #ig/ref :bob/queue
                          :db #ig/ref :bob/storage

@@ -32,7 +32,7 @@
                    (aero/read-config {:resolver cs/resource-resolver})
                    (dissoc :common)
                    (assoc-in [:bob/storage :urls] "nats://localhost:4223")
-                   (assoc-in [:bob/queue :url] "nats://localhost:4223")
+                   (assoc-in [:bob/queue :urls] "nats://localhost:4223")
                    (assoc-in [:bob/stream :url] "nats://localhost:4223"))
         system (ig/init config)]
     (test-fn (system :bob/storage)

@@ -21,6 +21,7 @@ This provides a general enough, containerised and ephemeral execution environmen
 | BOB_QUEUE_URL                 | nats://localhost:4222 |
 | BOB_COMMS_TIMEOUT             | 10000                 |
 | BOB_HEALTH_CHECK_FREQ         | 10000                 |
+| BOB_STALE_CUTOFF_FACTOR      | 3                     |
 | BOB_CONNECTION_RETRY_ATTEMPTS | 10                    |
 | BOB_CONNECTION_RETRY_DELAY    | 2000                  |
 | BOB_STREAM_NAME               | bob_broadcast         |
