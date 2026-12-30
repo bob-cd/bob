@@ -31,7 +31,14 @@
 
 (def default-broadcast-subject "bob.events")
 
-(def default-container-jobs-queue "bob_container_jobs")
+(def default-runner-type "container")
+
+(defn jobs-queue
+  "Returns the shared work queue stream name for `runner-type`."
+  [runner-type]
+  (str "bob_" (or runner-type default-runner-type) "_jobs"))
+
+(def default-container-jobs-queue (jobs-queue default-runner-type))
 
 (def control-subject-prefix "bob.control")
 

@@ -153,6 +153,44 @@
           (t/is (= 422 status))
           (t/is (= "Pipeline is paused. Unpause it first." (:message body))))))))
 
+(t/deftest pipeline-start-runner-type-test
+  (u/with-apiserver-system
+    (fn [db queue stream]
+      (let [runner-type (str "custom-" (random-uuid))
+            jobs-queue (comms/jobs-queue runner-type)
+            custom-conn (comms/setup {:urls "nats://localhost:4223"
+                                      :queues {jobs-queue {}}
+                                      :broadcast false})]
+        (try
+          (store/kv-put db
+                        store/pipeline-bucket
+                        "dev:test"
+                        {:group "dev"
+                         :name "test"
+                         :image "busybox:musl"
+                         :steps [{:cmd "echo hello"}]})
+          (let [start! (fn [body]
+                         (h/pipeline-start
+                          {:parameters (cond-> {:path {:group "dev"
+                                                       :name "test"
+                                                       :logger "logger-local"}}
+                                         body (assoc :body body))
+                           :db db
+                           :queue queue
+                           :stream stream}))
+                messages (fn [conn conn-queue]
+                           (get-in (comms/stream-info conn conn-queue) [:state :messages]))
+                container-before (messages queue comms/default-container-jobs-queue)
+                default-resp (start! nil)
+                container-after (messages queue comms/default-container-jobs-queue)
+                custom-resp (start! {:runner/type runner-type})]
+            (t/is (= 202 (:status default-resp)))
+            (t/is (= (inc container-before) container-after))
+            (t/is (= 202 (:status custom-resp)))
+            (t/is (= 1 (messages custom-conn jobs-queue))))
+          (finally
+            (comms/close custom-conn)))))))
+
 (t/deftest pipeline-pause-unpause
   (u/with-apiserver-system
     (fn [db _ stream]

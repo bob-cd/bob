@@ -24,9 +24,6 @@
 (def ^:private control-routes
   {"pipeline/stop" p/stop})
 
-(def ^:private kind->queue
-  {"container" comms/default-container-jobs-queue})
-
 (def config
   (-> "bob/conf.edn"
       (io/resource)
@@ -39,9 +36,7 @@
   (let [subscriber (fn [conn]
                      (d/queue-msg-subscriber config routes conn))
         kind-name (if (keyword? kind) (name kind) (str kind))
-        jobs-queue (or (get kind->queue kind-name)
-                       (throw (ex-info (str "Unsupported runner kind: " kind)
-                                       {:kind kind})))]
+        jobs-queue (comms/jobs-queue kind-name)]
     (merge-with merge
                 queue
                 {:queues {jobs-queue {}}

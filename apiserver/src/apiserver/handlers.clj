@@ -120,7 +120,8 @@
       (respond (f/message err) 500))))
 
 (defn pipeline-start
-  [{{{:keys [group name logger]} :path}
+  [{{{:keys [group name logger]} :path
+     metadata :body}
     :parameters
     db :db
     queue :queue
@@ -145,7 +146,13 @@
                   :kind "Pipeline"
                   :reason "PipelineRunScheduled"
                   :message (str "Pipeline run scheduled " run-id)})
-        (r/dispatch-start db queue producer (assoc data :logger logger) run-id)
+        (r/dispatch-start db
+                          queue
+                          producer
+                          (assoc data :logger logger)
+                          run-id
+                          (or (:runner/type metadata)
+                              comms/default-runner-type))
         (respond run-id)))
     (f/when-failed [err]
       (if (= :not-found (f/message err))

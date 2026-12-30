@@ -11,8 +11,9 @@
    [common.events :as ev]))
 
 (defn dispatch-start
-  [_db conn producer {:keys [group name logger]} run-id]
-  (let [cmd {:type "pipeline/start"
+  [_db conn producer {:keys [group name logger]} run-id runner-type]
+  (let [jobs-queue (comms/jobs-queue runner-type)
+        cmd {:type "pipeline/start"
              :group group
              :name name
              :run-id run-id
@@ -23,8 +24,8 @@
               :reason "PipelineStartDispatch"
               :message (format "Dispatching run %s to %s"
                                run-id
-                               comms/default-container-jobs-queue)})
-    (comms/publish conn comms/default-container-jobs-queue cmd)))
+                               jobs-queue)})
+    (comms/publish conn jobs-queue cmd)))
 
 (defn dispatch-stop
   [db conn producer run-id]
