@@ -19,10 +19,8 @@
    [java.util.concurrent Future]))
 
 (def ^:private routes
-  {"pipeline/start" p/start})
-
-(def ^:private control-routes
-  {"pipeline/stop" p/stop})
+  {"pipeline/start" p/start
+   "pipeline/stop" p/stop})
 
 (def config
   (-> "bob/conf.edn"
@@ -35,8 +33,7 @@
   [_ {:keys [queue kind] :as config}]
   (let [subscriber (fn [conn]
                      (d/queue-msg-subscriber config routes conn))
-        kind-name (if (keyword? kind) (name kind) (str kind))
-        jobs-queue (comms/jobs-queue kind-name)]
+        jobs-queue (comms/jobs-queue kind)]
     (merge-with merge
                 queue
                 {:queues {jobs-queue {}}
@@ -47,7 +44,7 @@
   [_ {:keys [queue node-id] :as config}]
   (let [conn (:chan queue)
         handler (d/queue-msg-subscriber (select-keys config [:database :stream])
-                                        control-routes
+                                        routes
                                         conn)
         sid (comms/sub conn (comms/control-subject node-id) handler {})]
     {:conn conn :sid sid}))

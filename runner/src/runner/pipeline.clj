@@ -192,19 +192,6 @@
     :ok
     (f/when-failed [err] err)))
 
-(defn- ack!
-  [conn meta]
-  (comms/ack conn meta))
-
-(defn- nack!
-  ([conn meta]
-   (nack! conn meta nil))
-  ([conn meta opts]
-   (try
-     (comms/nack conn meta opts)
-     (catch Throwable e
-       (log/warn e "Could not negatively acknowledge message")))))
-
 (defn- start*
   [{:keys [database stream logger-url] :as config} queue-chan group name run-id meta]
   (f/try-all [{:keys [image steps vars]} (get-pipeline database group name)
@@ -243,7 +230,7 @@
                                :reason "PipelineSuccessful"
                                :kind "Pipeline"
                                :message (str "Pipeline successful " run-id)})
-              _ (ack! queue-chan meta)]
+              _ (comms/ack queue-chan meta)]
     run-id
     (f/when-failed [err]
       (let [{:keys [status] :as run} (store/kv-get database store/pipeline-run-bucket run-id)
@@ -262,7 +249,7 @@
           (set-run-status database run-id :failed :completed-at)))
       (gc-images run-id)
       (clean-up-run run-id)
-      (ack! queue-chan meta)
+      (comms/ack queue-chan meta)
       (f/fail run-id))))
 
 (defn start
@@ -275,7 +262,7 @@
    meta]
   (if-not (spec/valid? :bob.command.pipeline-start/data data)
     (do (log/error "Invalid pipeline start command: " data)
-        (ack! queue-chan meta))
+        (comms/ack queue-chan meta))
     (if (cp/has-capacity? (get-pipeline database group name))
       (let [{:keys [url]} (store/kv-get database store/logger-bucket logger)
             _ (when-not url
@@ -289,7 +276,10 @@
                run-ref)
         run-ref)
       (let [msg (format "Rejected run %s due to insufficient capacity" run-id)]
-        (nack! queue-chan meta {:delay-ms (or retry-delay 2000)})
+        (try
+          (comms/nack queue-chan meta {:delay-ms (or retry-delay 2000)})
+          (catch Throwable e
+            (log/warn e "Could not negatively acknowledge message")))
         (log/warn msg)
         (ev/emit (:conn stream)
                  {:kind "Pipeline"
@@ -303,7 +293,7 @@
   Sets the :status in Db to :stopped if pending or kills the container if present.
   This triggers a pipeline failure if running which is specially dealt with."
   [{:keys [database stream]} queue-chan {:keys [run-id] :as data} meta]
-  (ack! queue-chan meta)
+  (comms/ack queue-chan meta)
   (if-not (spec/valid? :bob.command.pipeline-stop/data data)
     (log/error "Invalid pipeline stop command: " data)
     (do
