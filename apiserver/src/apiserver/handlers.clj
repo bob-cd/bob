@@ -217,9 +217,7 @@
               _ (when (>= status 400)
                   (f/fail (slurp body)))]
     {:status 200
-     :headers {"Connection" "Keep-Alive"
-               "Transfer-Encoding" "chunked"
-               "X-Content-Type-Options" "nosniff"}
+     :headers {"X-Content-Type-Options" "nosniff"}
      :body (if-not follow
              body
              (reify p/StreamableResponseBody
@@ -395,8 +393,7 @@
 (defn events
   [{{:keys [conn subject]} :stream}]
   {:status 200
-   :headers {"content-type" "text/event-stream"
-             "transfer-encoding" "chunked"}
+   :headers {"content-type" "text/event-stream"}
    :body (reify p/StreamableResponseBody
            (write-body-to-stream [_ _ output-stream]
              (with-open [w (io/writer output-stream)]
