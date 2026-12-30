@@ -74,10 +74,7 @@
       (let [queue-opts (get-in conf [:queues queue] {})
             sub-opts (merge (dissoc queue-opts :subjects :consumer)
                             (select-keys conf [:ack-wait :pull-timeout :filter :raw])
-                            {:durable (or (:consumer queue-opts)
-                                          (if (contains? queue-opts :durable)
-                                            (:durable queue-opts)
-                                            true))})]
+                            {:consumer (or (:consumer queue-opts) true)})]
         (comms/sub conn queue (subscriber conn) sub-opts)))
     {:conn conn :chan conn :conf conf}))
 

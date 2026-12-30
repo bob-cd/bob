@@ -8,7 +8,7 @@
   "A small messaging abstraction over NATS, backed by claxon.
 
   It covers the two communication patterns Bob needs:
-  - durable work queues backed by JetStream workqueue streams + pull consumers
+  - persistent work queues backed by JetStream workqueue streams + pull consumers
   - replayable fan-out/broadcast streams backed by JetStream limit streams
 
   All public functions take the conn returned by `setup`."
@@ -274,7 +274,7 @@
   - :timeout            request timeout in ms, defaults to 5000
   - :name               client name, defaults to \"bob\"
   - :queues             queue names (coll) or name -> opts map. Each queue gets a
-                        workqueue stream with subjects [queue queue.>] and a durable
+                        workqueue stream with subjects [queue queue.>] and a pull
                         consumer <stream>_consumers.
                         opts: :subjects, :consumer, :ack-wait (ms), :max-age (ns)
   - :ack-wait           default ack wait in ms for queue consumers
@@ -384,25 +384,24 @@
     (catch Exception _ nil)))
 
 (defn- subscribe-pull!
-  [conn subject handler {:keys [stream durable ack-wait filter pull-timeout raw]}]
+  [conn subject handler {:keys [stream consumer ack-wait filter pull-timeout raw]}]
   (let [stream (or stream (stream-for-subject conn subject))
-        durable (cond
-                  (true? durable) (default-consumer-name stream)
-                  (string? durable) durable
-                  :else durable)]
-    (when-not durable
-      (throw (ex-info "Durable consumer name is required for pull subscriptions"
+        consumer (if (true? consumer)
+                   (default-consumer-name stream)
+                   consumer)]
+    (when-not consumer
+      (throw (ex-info "Consumer name is required for pull subscriptions"
                       {:subject subject :stream stream})))
     (let [ack-wait (or ack-wait (::ack-wait conn))
           filter (or filter (when (not= subject stream) subject))]
       (ensure-consumer! conn
                         stream
-                        durable
+                        consumer
                         (cond-> {}
                           ack-wait (assoc "ack_wait" (* ack-wait 1000000))
                           filter (assoc "filter_subject" filter)))
       (let [sid (str "_INBOX." (random-uuid))
-            next-subject (str "$JS.API.CONSUMER.MSG.NEXT." stream "." durable)
+            next-subject (str "$JS.API.CONSUMER.MSG.NEXT." stream "." consumer)
             stopped (atom false)
             pending (atom nil)
             on-frame (fn [frame _] (when-let [p @pending] (deliver p frame)))
@@ -435,7 +434,7 @@
                                                             handler
                                                             frame
                                                             {:stream stream
-                                                             :consumer durable
+                                                             :consumer consumer
                                                              :subject subject
                                                              :filter filter
                                                              :raw raw})
@@ -451,7 +450,7 @@
            :stopped stopped
            :worker worker
            :stream stream
-           :consumer durable})))))
+           :consumer consumer})))))
 
 (defn- subscribe-push!
   [conn subject handler {:keys [stream deliver-policy raw]}]
@@ -512,32 +511,32 @@
   "Subscribes to messages on `subject`.
 
   The handler is called as (handler data meta). `data` is the JSON decoded payload
-  (or the raw string if it isn't JSON). For durable/pull subscriptions, meta
-  includes `:reply-to`; use `ack` or `nack` with it to acknowledge or negatively
+  (or the raw string if it isn't JSON). For pull subscriptions, meta includes
+  `:reply-to`; use `ack` or `nack` with it to acknowledge or negatively
   acknowledge the message. For other subscriptions no ack is required.
 
   Options:
-  - :durable        durable pull consumer name (or true for <stream>_consumers).
+  - :consumer       pull consumer name (or true for <stream>_consumers).
                     Uses a JetStream workqueue/stream and runs a background pull loop.
   - :stream         JetStream stream name; looked up from the subject if omitted
   - :filter         filter subject for the pull consumer
   - :ack-wait       ack wait in ms for the pull consumer
   - :pull-timeout   long-poll expiry in ms for pulls
   - :raw            when true pass the raw string payload instead of decoded JSON
-  - :group          core NATS queue group (for non-durable, non-stream subscriptions)
+  - :group          core NATS queue group (for non-pull, non-stream subscriptions)
   - :deliver-policy replay policy for ephemeral broadcast subscriptions
                     (:all, :new, :last etc), defaults to :all when :stream is given
-                    without :durable
+                    without :consumer
 
-  If :durable is given, a durable pull subscription is created. Else if :stream or
+  If :consumer is given, a pull subscription is created. Else if :stream or
   :deliver-policy is given, an ephemeral replayable push subscription is created.
   Else a core NATS subscription (optionally in a queue group) is created.
 
   Returns an id to pass to `unsub`."
-  [conn subject handler {:keys [durable stream deliver-policy] :as opts}]
+  [conn subject handler {:keys [consumer stream deliver-policy] :as opts}]
   (let [id (str "sub-" (random-uuid))
         subscription (cond
-                       durable (subscribe-pull! conn subject handler opts)
+                       consumer (subscribe-pull! conn subject handler opts)
                        (or stream deliver-policy) (subscribe-push! conn subject handler opts)
                        :else (subscribe-core! conn subject handler opts))]
     (swap! (::subs conn) assoc id subscription)
@@ -589,7 +588,7 @@
                    (fn [msg meta]
                      (println "got:" msg)
                      (ack conn meta))
-                   {:durable true}))
+                   {:consumer true}))
 
   (publish conn default-container-jobs-queue {:hello "world"})
 
