@@ -7,36 +7,37 @@ This provides a general enough, containerised and ephemeral execution environmen
 ## How does this work
 
 - This is implemented in Clojure/JVM
-- Uses [RabbitMQ](https://www.rabbitmq.com/) to receive messages and perform the necessary effects as well as producing events via stream
-- Uses [NATS](https://nats.io/) for cluster state and coordination
+- Uses [NATS](https://nats.io/) JetStream to receive messages, perform the necessary effects and produce events via streams, as well as for cluster state and coordination
 - Uses [contajners](https://github.com/lispyclouds/contajners) to talk to [podman](https://podman.io/) to implement step executions
 
 ## Configuration
 
 [Aero](https://github.com/juxt/aero) is used and therefore several variables can be set by specifying them as environment variables. Possible variables are:
 
-| Environment variables         | defaults                                         |
-| ----------------------------- | ------------------------------------------------ |
-| BOB_STORAGE_URLS              | http://localhost:2379                            |
-| BOB_STORAGE_USER              | bob                                              |
-| BOB_STORAGE_PASSWORD          | bob                                              |
-| BOB_QUEUE_URL                 | amqp://localhost:5672                            |
-| BOB_QUEUE_USER                | guest                                            |
-| BOB_QUEUE_PASSWORD            | guest                                            |
-| BOB_CONNECTION_RETRY_ATTEMPTS | 10                                               |
-| BOB_CONNECTION_RETRY_DELAY    | 2000                                             |
-| BOB_STREAM_NAME               | bob.event-stream                                 |
-| BOB_STREAM_URL                | rabbitmq-stream://guest:guest@localhost:5552/%2f |
-| BOB_STREAM_RETENTION_DAYS     | 7                                                |
-| CONTAINER_ENGINE_URL          | http://localhost:8080                            |
+| Environment variables         | defaults              |
+| ----------------------------- | --------------------- |
+| BOB_STORAGE_URLS              | nats://localhost:4222 |
+| BOB_STORAGE_MAX_HISTORY       | 64                    |
+| BOB_QUEUE_URL                 | nats://localhost:4222 |
+| BOB_COMMS_TIMEOUT             | 10000                 |
+| BOB_HEALTH_CHECK_FREQ         | 10000                 |
+| BOB_STALE_CUTOFF_FACTOR      | 3                     |
+| BOB_CONNECTION_RETRY_ATTEMPTS | 10                    |
+| BOB_CONNECTION_RETRY_DELAY    | 2000                  |
+| BOB_STREAM_NAME               | bob_broadcast         |
+| BOB_STREAM_SUBJECT            | bob.events            |
+| BOB_STREAM_URL                | nats://localhost:4222 |
+| BOB_STREAM_RETENTION_DAYS     | 7                     |
+| BOB_RUNNER_KIND               | container             |
+| BOB_RUNNER_RETRY_DELAY        | 2000                  |
+| CONTAINER_ENGINE_URL          | http://localhost:8080 |
 
 ## Building and Running
 
 ### Requirements, min versions, latest recommended.
 
 - JDK 19+
-- RabbitMQ 3.13+ with the [management-plugin](https://www.rabbitmq.com/docs/management)
-- NATS 2+
+- NATS 2+ with JetStream enabled
 - Clojure [tools.deps](https://clojure.org/guides/getting_started)
 - [Babashka](https://github.com/babashka/babashka#installation)
 

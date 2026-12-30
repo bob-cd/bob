@@ -8,7 +8,6 @@
   (:require
    [aero.core :as aero]
    [apiserver.healthcheck :as hc]
-   [apiserver.runs :as r]
    [apiserver.server :as s]
    [clojure.java.io :as io]
    [clojure.tools.logging :as log]
@@ -20,21 +19,12 @@
    [java.util.concurrent Executors Future]))
 
 (defmethod ig/init-key
-  :apiserver/queue-config
-  [_ {:keys [queue] :as config}]
-  (merge-with merge queue {:subscriptions {"bob.dlq" (partial r/retry config)}}))
-
-(defmethod ig/init-key
   :apiserver/server
-  [_ {:keys [host port database queue stream-name stream]}]
+  [_ {:keys [host port database queue stream]}]
   (log/info "Starting APIServer")
-  (let [{:keys [env producer]} stream
-        server (srv/start! {:http-handler (s/server database
+  (let [server (srv/start! {:http-handler (s/server database
                                                     (:chan queue)
-                                                    (:conn-opts queue)
-                                                    {:name stream-name
-                                                     :env env
-                                                     :producer producer})
+                                                    stream)
                             :host host
                             :port port})]
     (log/infof "Listening on %d" port)
@@ -48,8 +38,11 @@
 
 (defmethod ig/init-key
   :apiserver/heartbeat
-  [_ {:keys [queue db freq node-id]}]
-  (hb/schedule #(hb/beat-it db queue freq node-id)
+  [_ {:keys [db freq node-id stale-cutoff-factor]}]
+  (hb/schedule #(hb/beat-it db
+                            freq
+                            node-id
+                            stale-cutoff-factor)
                "heartbeat"
                freq))
 

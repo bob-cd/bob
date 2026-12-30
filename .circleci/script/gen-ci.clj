@@ -15,14 +15,14 @@
          :command cmd}})
 
 (defn gen-steps
-  [shorted? steps]
-  (if shorted?
+  [shorted steps]
+  (if shorted
     [(run "Shorted" "echo 'Skipping Run'")]
     steps))
 
 (defn gen-job
-  [shorted? conf]
-  (if shorted?
+  [shorted conf]
+  (if shorted
     (-> conf
         (dissoc :machine)
         (assoc :resource_class "small" :docker [{:image "ubuntu:latest"}]))
@@ -56,16 +56,16 @@
    (run "Prep all deps" "bb prep")])
 
 (defn build
-  [shorted?]
+  [shorted]
   (gen-job
-   shorted?
+   shorted
    {:machine {:image vm-image}
     :resource_class "large"
     :environment {:JAVA_HOME java-home
                   :JAVA_CMD (str java-home "/bin/java")}
     :steps
     (gen-steps
-     shorted?
+     shorted
      (concat
       common-steps
       [(run "Run all tests" "bb test")
@@ -76,16 +76,16 @@
                  "~/.gitlibs"]}}]))}))
 
 (defn deploy
-  [shorted?]
+  [shorted]
   (gen-job
-   shorted?
+   shorted
    {:machine {:image vm-image}
     :resource_class "large"
     :environment {:JAVA_HOME java-home
                   :JAVA_CMD (str java-home "/bin/java")}
     :steps
     (gen-steps
-     shorted?
+     shorted
      (concat
       common-steps
       [(run "Build executables" "bb compile")
@@ -98,10 +98,10 @@
        (run "Build and publish images" "bb image")]))}))
 
 (defn make-config
-  [shorted?]
+  [shorted]
   {:version 2.1
-   :jobs {:build (build shorted?)
-          :deploy (deploy shorted?)}
+   :jobs {:build (build shorted)
+          :deploy (deploy shorted)}
    :workflows {:version 2
                :ci {:jobs ["build"
                            {:deploy {:filters {:branches {:only "main"}}

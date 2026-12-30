@@ -17,7 +17,7 @@ The following are the recommended steps:
 - If working on one of the projects, treat that as the root dir and start your REPL there using `bb repl`.
 - Since this is a distributed system, its nice to have the necessary services around the ones you're working on be up and ready easiy:
   - Using the [docker-compose setup](https://github.com/bob-cd/bob-deploy/blob/main/docker-compose.yml) is a easy way.
-  - If working on the apiserver, you can start the rest of the cluster with `docker-compose up storage queue artifact resource runner` and develop.
+  - If working on the apiserver, you can start the rest of the cluster with `docker-compose up storage artifact resource runner` and develop.
 - Its also recommended to use this partial cluster setup to try running the service you just developed as well: `clojure -J--enable-preview -M -m apiserver.main`.
 
 #### _Running_ the Runner

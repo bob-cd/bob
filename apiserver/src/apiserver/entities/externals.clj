@@ -17,10 +17,10 @@
 
 (defn create
   "Register with an unique name and an url supplied in a map."
-  [db producer kind {:keys [name url]}]
+  [db conn kind {:keys [name url]}]
   (log/infof "Creating %s at %s" kind url)
   (store/kv-put db (str "bob_" (as-id kind)) name {:url url :name name})
-  (ev/emit producer
+  (ev/emit conn
            {:type "Normal"
             :kind kind
             :reason (str kind "Create")
@@ -28,10 +28,10 @@
 
 (defn delete
   "Unregisters by its name supplied in a map."
-  [db producer kind name]
+  [db conn kind name]
   (log/infof "Deleting %s %s" kind name)
   (store/kv-del db (str "bob_" (as-id kind)) name)
-  (ev/emit producer
+  (ev/emit conn
            {:type "Normal"
             :kind kind
             :reason (str kind "Delete")

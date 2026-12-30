@@ -10,11 +10,11 @@
    [clojure.spec.alpha :as spec]
    [clojure.tools.logging :as log]
    [common.capacity :as cp]
+   [common.comms :as comms]
    [common.events :as ev]
    [common.schemas]
    [common.store :as store]
    [failjure.core :as f]
-   [langohr.basic :as lb]
    [runner.artifact :as a]
    [runner.engine :as eng]
    [runner.resource :as r])
@@ -60,7 +60,7 @@
    {:keys [group name image run-id]}
    step]
   (if-let [resource (:needs_resource step)]
-    (f/try-all [_ (ev/emit (:producer stream)
+    (f/try-all [_ (ev/emit (:conn stream)
                            {:type "Normal"
                             :reason "ResourceFetch"
                             :kind "Pipeline"
@@ -134,7 +134,7 @@
                     (log-event logger-url
                                run-id
                                (str "Uploading artifact " artifact))
-                    (ev/emit (:producer stream)
+                    (ev/emit (:conn stream)
                              {:type "Normal"
                               :reason "ArtifactUpload"
                               :kind "Pipeline"
@@ -193,46 +193,44 @@
     (f/when-failed [err] err)))
 
 (defn- start*
-  [{:keys [database stream logger-url] :as config} queue-chan group name run-id delivery-tag]
+  [{:keys [database stream logger-url] :as config} queue-chan group name run-id meta]
   (f/try-all [{:keys [image steps vars]} (get-pipeline database group name)
               _ (log/infof "Starting new run: %s" run-id)
-              producer (:producer stream)
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "StartPipelineRun"
-                                   :kind "Pipeline"
-                                   :message (format "Starting pipeline %s/%s with id %s" group name run-id)})
+              conn (:conn stream)
+              _ (ev/emit conn {:type "Normal"
+                               :reason "StartPipelineRun"
+                               :kind "Pipeline"
+                               :message (format "Starting pipeline %s/%s with id %s" group name run-id)})
               _ (set-run-status database run-id :initializing :initiated-at)
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "ImagePull"
-                                   :kind "Pipeline"
-                                   :message (format "Pulling image %s for %s" image run-id)})
+              _ (ev/emit conn {:type "Normal"
+                               :reason "ImagePull"
+                               :kind "Pipeline"
+                               :message (format "Pulling image %s for %s" image run-id)})
               _ (eng/pull-image image)
               _ (set-run-status database run-id :initialized :initialized-at)
               _ (mark-image-for-gc image run-id)
               build-state {:image image
                            :mounted #{}
                            :run-id run-id
-                           :queue-chan queue-chan
                            :env vars
                            :group group
                            :name name}
               _ (set-run-status database run-id :running :started-at)
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "PipelineRunning"
-                                   :kind "Pipeline"
-                                   :message (str "Pipeline now running " run-id)})
+              _ (ev/emit conn {:type "Normal"
+                               :reason "PipelineRunning"
+                               :kind "Pipeline"
+                               :message (str "Pipeline now running " run-id)})
               _ (reduce #(exec-step config %1 %2) build-state steps) ;; This is WHOLE of Bob!
               _ (gc-images run-id)
               _ (clean-up-run run-id)
               _ (set-run-status database run-id :passed :completed-at)
               _ (log/infof "Run successful %s" run-id)
               _ (log-event logger-url run-id "Run successful")
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "PipelineSuccessful"
-                                   :kind "Pipeline"
-                                   :message (str "Pipeline successful " run-id)})
-              _ (when delivery-tag
-                  (lb/ack queue-chan delivery-tag))]
+              _ (ev/emit conn {:type "Normal"
+                               :reason "PipelineSuccessful"
+                               :kind "Pipeline"
+                               :message (str "Pipeline successful " run-id)})
+              _ (comms/ack queue-chan meta)]
     run-id
     (f/when-failed [err]
       (let [{:keys [status] :as run} (store/kv-get database store/pipeline-run-bucket run-id)
@@ -243,7 +241,7 @@
                      run-id
                      error)
           (log-event logger-url run-id (str "Run failed: " error))
-          (ev/emit (:producer stream)
+          (ev/emit (:conn stream)
                    {:type "Warning"
                     :reason "PipelineFailed"
                     :kind "Pipeline"
@@ -251,23 +249,25 @@
           (set-run-status database run-id :failed :completed-at)))
       (gc-images run-id)
       (clean-up-run run-id)
-      (when delivery-tag
-        (lb/ack queue-chan delivery-tag))
+      (comms/ack queue-chan meta)
       (f/fail run-id))))
 
 (defn start
   "Attempts to asynchronously start a pipeline by group and name.
 
-  Rejects it if there isn't any capacity on the current runner."
-  [{:keys [database stream] :as config} queue-chan {:keys [group name run-id logger] :as data} {:keys [delivery-tag]}]
+  Delays redelivery if there isn't any capacity on the current runner."
+  [{:keys [database stream retry-delay] :as config}
+   queue-chan
+   {:keys [group name run-id logger] :as data}
+   meta]
   (if-not (spec/valid? :bob.command.pipeline-start/data data)
     (do (log/error "Invalid pipeline start command: " data)
-        (lb/ack queue-chan delivery-tag))
+        (comms/ack queue-chan meta))
     (if (cp/has-capacity? (get-pipeline database group name))
       (let [{:keys [url]} (store/kv-get database store/logger-bucket logger)
             _ (when-not url
                 (f/fail (str "Invalid logger: " logger)))
-            run-ref (future (start* (assoc config :logger-url url) queue-chan group name run-id delivery-tag))]
+            run-ref (future (start* (assoc config :logger-url url) queue-chan group name run-id meta))]
         (swap! node-state
                update-in
                [:runs run-id]
@@ -276,9 +276,12 @@
                run-ref)
         run-ref)
       (let [msg (format "Rejected run %s due to insufficient capacity" run-id)]
-        (lb/nack queue-chan delivery-tag false false)
+        (try
+          (comms/nack queue-chan meta {:delay-ms (or retry-delay 2000)})
+          (catch Throwable e
+            (log/warn e "Could not negatively acknowledge message")))
         (log/warn msg)
-        (ev/emit (:producer stream)
+        (ev/emit (:conn stream)
                  {:kind "Pipeline"
                   :type "Warning"
                   :reason "PipelineRunRejected"
@@ -289,14 +292,13 @@
 
   Sets the :status in Db to :stopped if pending or kills the container if present.
   This triggers a pipeline failure if running which is specially dealt with."
-  [{:keys [database stream]} queue-chan {:keys [run-id] :as data} {:keys [delivery-tag]}]
-  (when delivery-tag
-    (lb/ack queue-chan delivery-tag))
+  [{:keys [database stream]} queue-chan {:keys [run-id] :as data} meta]
+  (comms/ack queue-chan meta)
   (if-not (spec/valid? :bob.command.pipeline-stop/data data)
     (log/error "Invalid pipeline stop command: " data)
     (do
       (log/info "Stopping run" run-id)
-      (ev/emit (:producer stream)
+      (ev/emit (:conn stream)
                {:type "Normal"
                 :reason "PipelineStopping"
                 :kind "Pipeline"

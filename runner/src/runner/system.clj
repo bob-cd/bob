@@ -9,6 +9,7 @@
    [aero.core :as aero]
    [clojure.java.io :as io]
    [clojure.tools.logging :as log]
+   [common.comms :as comms]
    [common.dispatch :as d]
    [common.heartbeat :as hb]
    [common.system :as cs]
@@ -29,27 +30,37 @@
 
 (defmethod ig/init-key
   :runner/queue-config
-  [_ {:keys [queue node-id] :as config}]
-  (let [subscriber (partial d/queue-msg-subscriber config routes)
-        jobs-queue (str "bob.jobs." node-id)]
+  [_ {:keys [queue kind] :as config}]
+  (let [subscriber (fn [conn]
+                     (d/queue-msg-subscriber config routes conn))
+        jobs-queue (comms/jobs-queue kind)]
     (merge-with merge
                 queue
-                {:queues {jobs-queue {:args {"x-dead-letter-exchange" "bob.dlx"
-                                             "x-dead-letter-routing-key" "bob.dlq"
-                                             "x-expires" 300000 ;; Configurable?
-                                             "x-queue-type" "classic"}
-                                      :props {:exclusive true
-                                              :durable false}}}
-                 :bindings {jobs-queue "bob.direct"}
+                {:queues {jobs-queue {}}
                  :subscriptions {jobs-queue subscriber}})))
 
 (defmethod ig/init-key
+  :runner/control
+  [_ {:keys [queue node-id] :as config}]
+  (let [conn (:chan queue)
+        handler (d/queue-msg-subscriber (select-keys config [:database :stream])
+                                        routes
+                                        conn)
+        sid (comms/sub conn (comms/control-subject node-id) handler {})]
+    {:conn conn :sid sid}))
+
+(defmethod ig/halt-key!
+  :runner/control
+  [_ {:keys [conn sid]}]
+  (comms/unsub conn sid))
+
+(defmethod ig/init-key
   :runner/heartbeat
-  [_ {:keys [queue db freq node-id]}]
+  [_ {:keys [db freq node-id stale-cutoff-factor]}]
   (hb/schedule #(hb/beat-it db
-                            queue
                             freq
                             node-id
+                            stale-cutoff-factor
                             :bob/runs
                             (-> p/node-state
                                 deref

@@ -8,16 +8,18 @@
   (:require
    [babashka.http-client :as http]
    [clojure.tools.logging :as log]
+   [common.comms :as comms]
    [common.store :as store]
    [failjure.core :as f])
   (:import
-   [com.rabbitmq.client Channel]
    [java.util.concurrent ExecutorService Future]))
 
 (defn queue
   [{:keys [queue]}]
-  (when (not (Channel/.isOpen queue))
-    (f/fail "Queue is unreachable")))
+  (f/try-all [_ (comms/ping queue)]
+    nil
+    (f/when-failed [_]
+      (f/fail "Queue is unreachable"))))
 
 (defn db
   [{:keys [db]}]

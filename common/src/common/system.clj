@@ -11,19 +11,12 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.tools.logging :as log]
+   [common.comms :as comms]
    [common.store :as store]
    [failjure.core :as f]
-   [integrant.core :as ig]
-   [langohr.channel :as lch]
-   [langohr.consumers :as lc]
-   [langohr.core :as rmq]
-   [langohr.exchange :as le]
-   [langohr.queue :as lq])
+   [integrant.core :as ig])
   (:import
-   [com.rabbitmq.stream Environment StreamException]
-   [com.rabbitmq.stream.impl StreamProducer]
-   [java.net ConnectException]
-   [java.time Duration]))
+   [java.net ConnectException]))
 
 (def config
   (-> "bob/common.edn"
@@ -66,68 +59,53 @@
 
 (defmethod ig/init-key
   :bob/queue
-  [_ {:keys [url user password conf api-url node-id]}]
-  (let [conn-opts {:uri url
-                   :username user
-                   :password password
-                   :api-url api-url
-                   :connection-name node-id}
-        conn (try-connect #(rmq/connect conn-opts))
-        chan (lch/open conn)]
-    (log/infof "Connected on channel id: %d" (.getChannelNumber chan))
-    (doseq [[ex props] (:exchanges conf)]
-      (log/infof "Declaring exchange %s" ex)
-      (le/declare chan ex (:type props) (select-keys props [:durable])))
-    (doseq [[queue {:keys [props args]}] (:queues conf)]
-      (log/infof "Declaring queue %s" queue)
-      (let [opts (merge {:auto-delete false :durable true} props)
-            opts (assoc opts :arguments (merge {"x-queue-type" "quorum"} args))]
-        (lq/declare chan queue opts)))
-    (doseq [[queue ex] (:bindings conf)]
-      (log/infof "Binding %s -> %s" queue ex)
-      (lq/bind chan
-               queue
-               ex
-               {:routing-key queue}))
-    (doseq [[queue subscriber] (:subscriptions conf)]
+  [_ {:keys [urls timeout conf node-id]}]
+  (let [conn (try-connect
+              #(comms/setup {:urls urls
+                             :timeout timeout
+                             :name node-id
+                             :queues (:queues conf)
+                             :ack-wait (:ack-wait conf)
+                             :broadcast false}))
+        subscriptions (:subscriptions conf)]
+    (log/info "Connected to NATS queue")
+    (doseq [[queue subscriber] subscriptions]
       (log/infof "Subscribing to %s" queue)
-      (lc/subscribe chan queue subscriber))
-    {:conn conn :chan chan :conn-opts conn-opts}))
+      (let [queue-opts (get-in conf [:queues queue] {})
+            sub-opts (merge (dissoc queue-opts :subjects :consumer)
+                            (select-keys conf [:ack-wait :pull-timeout :filter :raw])
+                            {:consumer (or (:consumer queue-opts) true)})]
+        (comms/sub conn queue (subscriber conn) sub-opts)))
+    {:conn conn :chan conn :conf conf}))
 
 (defmethod ig/halt-key!
   :bob/queue
   [_ {:keys [conn]}]
   (log/info "Disconnecting Queue")
-  (when-not (rmq/open? conn)
-    (rmq/close conn)))
+  (comms/close conn))
 
 (defmethod ig/init-key
   :bob/stream
-  [_ {:keys [url name retention-days]}]
-  (log/info "Setting up RabbitMQ stream" name)
-  (try-connect
-   #(let [env (.. Environment builder (uri url) build)]
-      (try
-        (.. env
-            streamCreator
-            (maxAge (Duration/ofDays retention-days))
-            (stream name)
-            create)
-        (catch StreamException _
-          (log/debug "Stream already exists")))
-      {:env env
-       :producer (.. env
-                     producerBuilder
-                     (stream name)
-                     (name (str (random-uuid))) ;; TODO: Better name
-                     build)})))
+  [_ {:keys [url urls timeout name subject retention-days]}]
+  (let [subject (or subject comms/default-broadcast-subject)
+        name (or name comms/default-broadcast-stream)]
+    (log/infof "Setting up NATS broadcast stream %s" name)
+    (try-connect
+     #(let [conn (comms/setup {:urls (or urls url)
+                               :timeout timeout
+                               :broadcast-stream name
+                               :broadcast-subjects [subject]
+                               :broadcast-subject subject
+                               :retention-days retention-days})]
+        {:conn conn
+         :name name
+         :subject subject}))))
 
 (defmethod ig/halt-key!
   :bob/stream
-  [_ {:keys [env producer]}]
-  (log/info "Tearing down RabbitMQ stream")
-  (StreamProducer/.close producer)
-  (Environment/.close env))
+  [_ {:keys [conn]}]
+  (log/info "Tearing down NATS broadcast stream")
+  (comms/close conn))
 
 (defmethod ig/init-key
   :bob/node-id

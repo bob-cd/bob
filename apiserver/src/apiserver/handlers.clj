@@ -18,13 +18,13 @@
    [clojure.string :as cs]
    [clojure.tools.logging :as log]
    [common.capacity :as cp]
+   [common.comms :as comms]
    [common.events :as ev]
    [common.schemas]
    [common.store :as store]
    [failjure.core :as f]
    [ring.core.protocols :as p])
   (:import
-   [com.rabbitmq.stream Environment MessageHandler OffsetSpecification]
    [java.io BufferedReader InputStream OutputStream]
    [java.time Instant]
    [java.util.concurrent Executors]))
@@ -120,11 +120,12 @@
       (respond (f/message err) 500))))
 
 (defn pipeline-start
-  [{{{:keys [group name logger]} :path}
+  [{{{:keys [group name logger]} :path
+     metadata :body}
     :parameters
     db :db
     queue :queue
-    {producer :producer} :stream}]
+    {conn :conn} :stream}]
   (f/try-all [run-id (str "r-" (random-uuid))
               data (pipeline-data db group name)
               _ (when-not data
@@ -140,12 +141,17 @@
                        :logger logger
                        :group group
                        :name name})
-        (ev/emit producer
+        (ev/emit conn
                  {:type "Normal"
                   :kind "Pipeline"
                   :reason "PipelineRunScheduled"
                   :message (str "Pipeline run scheduled " run-id)})
-        (r/dispatch-start db queue producer (assoc data :logger logger) run-id)
+        (r/dispatch-start db
+                          queue
+                          conn
+                          (assoc data :logger logger)
+                          run-id
+                          metadata)
         (respond run-id)))
     (f/when-failed [err]
       (if (= :not-found (f/message err))
@@ -156,12 +162,12 @@
   [{{{:keys [run-id]} :path} :parameters
     db :db
     queue :queue
-    {producer :producer} :stream}]
+    {conn :conn} :stream}]
   (f/try-all [{:keys [status] :as run} (get-run db run-id)]
     (if-not status
       (respond "Cannot find run" 404)
       (do (case status
-            :running (r/dispatch-stop db queue producer run-id)
+            :running (r/dispatch-stop db queue conn run-id)
             :pending (store/kv-put db
                                    store/pipeline-run-bucket
                                    run-id
@@ -174,22 +180,22 @@
       (respond (f/message err) 500))))
 
 (defn pipeline-pause-unpause
-  [pause?
+  [pause
    {{{:keys [group name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
+    {conn :conn} :stream}]
   (f/try-all [data (pipeline-data db group name)
               _ (when-not data
                   (f/fail :not-found))
-              changed (if pause?
+              changed (if pause
                         (assoc data :paused true)
                         (dissoc data :paused))
               _ (store/kv-put db store/pipeline-bucket (str group ":" name) changed)
-              _ (ev/emit producer
+              _ (ev/emit conn
                          {:type "Normal"
                           :kind "Pipeline"
-                          :reason (if pause? "PipelinePaused" "PipelineUnpaused")
-                          :message (format "Pipeline %s/%s %s" group name (if pause? "paused" "unpaused"))})]
+                          :reason (if pause "PipelinePaused" "PipelineUnpaused")
+                          :message (format "Pipeline %s/%s %s" group name (if pause "paused" "unpaused"))})]
     (respond "Ok")
     (f/when-failed [err]
       (if (= :not-found (f/message err))
@@ -302,8 +308,8 @@
 (defn resource-provider-create
   [{{resource-provider :body} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/create db producer "ResourceProvider" resource-provider)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/create db conn "ResourceProvider" resource-provider)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -311,8 +317,8 @@
 (defn resource-provider-delete
   [{{{:keys [name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/delete db producer "ResourceProvider" name)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/delete db conn "ResourceProvider" name)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -331,8 +337,8 @@
 (defn artifact-store-create
   [{{artifact-store :body} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/create db producer "ArtifactStore" artifact-store)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/create db conn "ArtifactStore" artifact-store)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -340,8 +346,8 @@
 (defn artifact-store-delete
   [{{{:keys [name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/delete db producer "ArtifactStore" name)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/delete db conn "ArtifactStore" name)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -360,8 +366,8 @@
 (defn logger-create
   [{{logger :body} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/create db producer "Logger" logger)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/create db conn "Logger" logger)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -369,8 +375,8 @@
 (defn logger-delete
   [{{{:keys [name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/delete db producer "Logger" name)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/delete db conn "Logger" name)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -387,7 +393,7 @@
       (respond (f/message err) 500))))
 
 (defn events
-  [{{:keys [^Environment env name]} :stream}]
+  [{{:keys [conn subject]} :stream}]
   {:status 200
    :headers {"content-type" "text/event-stream"
              "transfer-encoding" "chunked"}
@@ -395,30 +401,29 @@
            (write-body-to-stream [_ _ output-stream]
              (with-open [w (io/writer output-stream)]
                (let [complete (promise)
-                     consumer (.. env
-                                  consumerBuilder
-                                  (stream name)
-                                  (offset (OffsetSpecification/first))
-                                  (messageHandler
-                                   (reify MessageHandler
-                                     (handle [_ _ message]
-                                       (try
-                                         (doto w
-                                           (.write (str "data: " (String/new (.getBodyAsBinary message)) "\n\n")) ;; SSE format: data: foo\n\n
-                                           (.flush))
-                                         (catch Exception _
-                                           (log/info "Event streaming client disconnected")
-                                           (deliver complete :done)))))) ;; unblock
-                                  build)]
-                 @complete ;; block til done
-                 (.close consumer)
-                 (OutputStream/.close output-stream)))))})
+                     handler (fn [data _meta]
+                               (try
+                                 (doto w
+                                   (.write (str "data: " data "\n\n")) ;; SSE format: data: foo\n\n
+                                   (.flush))
+                                 (catch Exception _
+                                   (log/info "Event streaming client disconnected")
+                                   (deliver complete :done)))) ;; unblock
+                     sub-id (comms/sub conn
+                                       subject
+                                       handler
+                                       {:deliver-policy :all
+                                        :raw true})]
+                 (try
+                   @complete ;; block til done
+                   (finally
+                     (comms/unsub conn sub-id)
+                     (OutputStream/.close output-stream)))))))})
 
 (defn metrics
   [{queue :queue
-    db :db
-    queue-conn-opts :queue-conn-opts}]
-  (f/try-all [metrics (metrics/collect-metrics queue db queue-conn-opts)]
+    db :db}]
+  (f/try-all [metrics (metrics/collect-metrics queue db)]
     {:status 200
      :headers {"Content-Type" "text/plain"}
      :body metrics}

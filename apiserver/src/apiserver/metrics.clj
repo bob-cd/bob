@@ -6,11 +6,10 @@
 
 (ns apiserver.metrics
   (:require
-   [babashka.http-client :as http]
-   [clojure.data.json :as json]
+   [clojure.string :as str]
+   [common.comms :as comms]
    [common.store :as store]
    [failjure.core :as f]
-   [langohr.queue :as lq]
    [prometheus.core :as prom]))
 
 (def registry (prom/new-registry))
@@ -34,24 +33,20 @@
     (f/when-failed [err] err)))
 
 (defn job-queues
-  [{:keys [api-url username password]}]
-  (let [data (-> (str api-url "/queues/%2F")
-                 (http/get {:basic-auth [username password]
-                            :headers {"Content-Type" "application/json"}})
-                 (:body)
-                 (json/read-str {:key-fn keyword}))]
-    (->> data
-         (map :name)
-         (filter #(re-matches #"bob\..*.\.jobs" %)))))
+  [conn]
+  (->> (comms/stream-names conn ">")
+       (filter #(str/ends-with? % "_jobs"))))
+
+(defn queued-messages
+  [conn stream]
+  (get-in (comms/stream-info conn stream) [:state :messages] 0))
 
 (defn collect-metrics
-  [queue db queue-conn-opts]
-  (f/try-all [_ (->> (job-queues queue-conn-opts)
-                     (map #(lq/message-count queue %))
-                     (run! #(prom/gauge registry :bob_queued_jobs {} %)))
+  [queue db]
+  (f/try-all [_ (->> (job-queues queue)
+                     (map #(queued-messages queue %))
+                     (reduce + 0)
+                     (prom/gauge registry :bob_queued_jobs {}))
               _ (count-statuses db)]
     (prom/serialize registry)
     (f/when-failed [err] err)))
-
-(comment
-  (job-queues {:api-url "http://localhost:15672" :username "guest" :password "guest"}))

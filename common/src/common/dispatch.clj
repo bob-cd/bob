@@ -6,24 +6,29 @@
 
 (ns common.dispatch
   (:require
-   [clojure.data.json :as json]
    [clojure.tools.logging :as log]
-   [failjure.core :as f]
-   [langohr.basic :as lb]))
+   [common.comms :as comms]))
+
+(defn- discard!
+  [conn meta]
+  (try
+    (comms/ack conn meta)
+    (catch Throwable e
+      (log/warn e "Could not acknowledge message"))))
 
 (defn queue-msg-subscriber
-  [config routes ch meta ^bytes payload]
-  (f/try-all [msg (json/read-str (String/new payload "UTF-8") :key-fn keyword)]
-    (do
+  "Returns a comms subscription handler for the given config and routes.
+
+  Unroutable messages and handler errors are logged and discarded."
+  [config routes conn]
+  (fn [msg meta]
+    (try
       (log/infof "payload %s, meta: %s" msg meta)
-      (if-let [routed-fn (some-> meta :type routes)]
-        (routed-fn config ch msg meta)
+      (if-let [routed-fn (some-> msg :type routes)]
+        (routed-fn config conn msg meta)
         (do
           (log/error (str "Could not route message: " msg))
-          (lb/nack ch (:delivery-tag meta) false false))))
-    (f/when-failed [err]
-      (log/errorf "Could not parse '%s': %s" (String/new payload "UTF-8") (f/message err))
-      (lb/nack ch (:delivery-tag meta) false false))))
-
-(comment
-  (set! *warn-on-reflection* true))
+          (discard! conn meta)))
+      (catch Throwable err
+        (log/errorf "Could not handle '%s': %s" msg (.getMessage err))
+        (discard! conn meta)))))
