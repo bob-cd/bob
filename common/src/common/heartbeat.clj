@@ -29,8 +29,7 @@
               node-info {node-id (assoc (get-node-info extra-data) :last-seen now)}
               cluster (-> (store/kv-get db store/cluster-bucket "info")
                           (get :data {}))
-              stale-cutoff (- now (* (max 1 stale-cutoff-factor)
-                                     (max 1 timeout)))
+              stale-cutoff (- now (* stale-cutoff-factor timeout))
               cleaned (into {}
                             (filter (fn [[_ info]]
                                       (>= (or (:last-seen info) 0) stale-cutoff)))

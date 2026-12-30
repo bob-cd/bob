@@ -100,8 +100,7 @@
                                :broadcast-subjects [subject]
                                :broadcast-subject subject
                                :retention-days retention-days})]
-        {:producer conn
-         :conn conn
+        {:conn conn
          :name name
          :subject subject}))))
 

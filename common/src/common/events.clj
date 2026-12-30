@@ -14,9 +14,8 @@
    [java.time Instant]))
 
 (defn emit
-  [producer event]
-  (let [conn (or (:producer producer) producer)
-        timestamped (assoc event :at (.toEpochMilli (Instant/now)))]
+  [conn event]
+  (let [timestamped (assoc event :at (.toEpochMilli (Instant/now)))]
     (if-not (spec/valid? :bob.cluster/event timestamped)
       (log/errorf "Event didn't match expected shape, ignoring %s" timestamped)
       (try

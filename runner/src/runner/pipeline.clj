@@ -60,7 +60,7 @@
    {:keys [group name image run-id]}
    step]
   (if-let [resource (:needs_resource step)]
-    (f/try-all [_ (ev/emit (:producer stream)
+    (f/try-all [_ (ev/emit (:conn stream)
                            {:type "Normal"
                             :reason "ResourceFetch"
                             :kind "Pipeline"
@@ -134,7 +134,7 @@
                     (log-event logger-url
                                run-id
                                (str "Uploading artifact " artifact))
-                    (ev/emit (:producer stream)
+                    (ev/emit (:conn stream)
                              {:type "Normal"
                               :reason "ArtifactUpload"
                               :kind "Pipeline"
@@ -209,16 +209,16 @@
   [{:keys [database stream logger-url] :as config} queue-chan group name run-id meta]
   (f/try-all [{:keys [image steps vars]} (get-pipeline database group name)
               _ (log/infof "Starting new run: %s" run-id)
-              producer (:producer stream)
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "StartPipelineRun"
-                                   :kind "Pipeline"
-                                   :message (format "Starting pipeline %s/%s with id %s" group name run-id)})
+              conn (:conn stream)
+              _ (ev/emit conn {:type "Normal"
+                               :reason "StartPipelineRun"
+                               :kind "Pipeline"
+                               :message (format "Starting pipeline %s/%s with id %s" group name run-id)})
               _ (set-run-status database run-id :initializing :initiated-at)
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "ImagePull"
-                                   :kind "Pipeline"
-                                   :message (format "Pulling image %s for %s" image run-id)})
+              _ (ev/emit conn {:type "Normal"
+                               :reason "ImagePull"
+                               :kind "Pipeline"
+                               :message (format "Pulling image %s for %s" image run-id)})
               _ (eng/pull-image image)
               _ (set-run-status database run-id :initialized :initialized-at)
               _ (mark-image-for-gc image run-id)
@@ -229,20 +229,20 @@
                            :group group
                            :name name}
               _ (set-run-status database run-id :running :started-at)
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "PipelineRunning"
-                                   :kind "Pipeline"
-                                   :message (str "Pipeline now running " run-id)})
+              _ (ev/emit conn {:type "Normal"
+                               :reason "PipelineRunning"
+                               :kind "Pipeline"
+                               :message (str "Pipeline now running " run-id)})
               _ (reduce #(exec-step config %1 %2) build-state steps) ;; This is WHOLE of Bob!
               _ (gc-images run-id)
               _ (clean-up-run run-id)
               _ (set-run-status database run-id :passed :completed-at)
               _ (log/infof "Run successful %s" run-id)
               _ (log-event logger-url run-id "Run successful")
-              _ (ev/emit producer {:type "Normal"
-                                   :reason "PipelineSuccessful"
-                                   :kind "Pipeline"
-                                   :message (str "Pipeline successful " run-id)})
+              _ (ev/emit conn {:type "Normal"
+                               :reason "PipelineSuccessful"
+                               :kind "Pipeline"
+                               :message (str "Pipeline successful " run-id)})
               _ (ack! queue-chan meta)]
     run-id
     (f/when-failed [err]
@@ -254,7 +254,7 @@
                      run-id
                      error)
           (log-event logger-url run-id (str "Run failed: " error))
-          (ev/emit (:producer stream)
+          (ev/emit (:conn stream)
                    {:type "Warning"
                     :reason "PipelineFailed"
                     :kind "Pipeline"
@@ -291,7 +291,7 @@
       (let [msg (format "Rejected run %s due to insufficient capacity" run-id)]
         (nack! queue-chan meta {:delay-ms (or retry-delay 2000)})
         (log/warn msg)
-        (ev/emit (:producer stream)
+        (ev/emit (:conn stream)
                  {:kind "Pipeline"
                   :type "Warning"
                   :reason "PipelineRunRejected"
@@ -308,7 +308,7 @@
     (log/error "Invalid pipeline stop command: " data)
     (do
       (log/info "Stopping run" run-id)
-      (ev/emit (:producer stream)
+      (ev/emit (:conn stream)
                {:type "Normal"
                 :reason "PipelineStopping"
                 :kind "Pipeline"

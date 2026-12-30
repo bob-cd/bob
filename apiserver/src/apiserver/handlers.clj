@@ -125,7 +125,7 @@
     :parameters
     db :db
     queue :queue
-    {producer :producer} :stream}]
+    {conn :conn} :stream}]
   (f/try-all [run-id (str "r-" (random-uuid))
               data (pipeline-data db group name)
               _ (when-not data
@@ -141,14 +141,14 @@
                        :logger logger
                        :group group
                        :name name})
-        (ev/emit producer
+        (ev/emit conn
                  {:type "Normal"
                   :kind "Pipeline"
                   :reason "PipelineRunScheduled"
                   :message (str "Pipeline run scheduled " run-id)})
         (r/dispatch-start db
                           queue
-                          producer
+                          conn
                           (assoc data :logger logger)
                           run-id
                           metadata)
@@ -162,12 +162,12 @@
   [{{{:keys [run-id]} :path} :parameters
     db :db
     queue :queue
-    {producer :producer} :stream}]
+    {conn :conn} :stream}]
   (f/try-all [{:keys [status] :as run} (get-run db run-id)]
     (if-not status
       (respond "Cannot find run" 404)
       (do (case status
-            :running (r/dispatch-stop db queue producer run-id)
+            :running (r/dispatch-stop db queue conn run-id)
             :pending (store/kv-put db
                                    store/pipeline-run-bucket
                                    run-id
@@ -183,7 +183,7 @@
   [pause
    {{{:keys [group name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
+    {conn :conn} :stream}]
   (f/try-all [data (pipeline-data db group name)
               _ (when-not data
                   (f/fail :not-found))
@@ -191,7 +191,7 @@
                         (assoc data :paused true)
                         (dissoc data :paused))
               _ (store/kv-put db store/pipeline-bucket (str group ":" name) changed)
-              _ (ev/emit producer
+              _ (ev/emit conn
                          {:type "Normal"
                           :kind "Pipeline"
                           :reason (if pause "PipelinePaused" "PipelineUnpaused")
@@ -308,8 +308,8 @@
 (defn resource-provider-create
   [{{resource-provider :body} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/create db producer "ResourceProvider" resource-provider)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/create db conn "ResourceProvider" resource-provider)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -317,8 +317,8 @@
 (defn resource-provider-delete
   [{{{:keys [name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/delete db producer "ResourceProvider" name)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/delete db conn "ResourceProvider" name)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -337,8 +337,8 @@
 (defn artifact-store-create
   [{{artifact-store :body} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/create db producer "ArtifactStore" artifact-store)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/create db conn "ArtifactStore" artifact-store)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -346,8 +346,8 @@
 (defn artifact-store-delete
   [{{{:keys [name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/delete db producer "ArtifactStore" name)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/delete db conn "ArtifactStore" name)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -366,8 +366,8 @@
 (defn logger-create
   [{{logger :body} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/create db producer "Logger" logger)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/create db conn "Logger" logger)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -375,8 +375,8 @@
 (defn logger-delete
   [{{{:keys [name]} :path} :parameters
     db :db
-    {producer :producer} :stream}]
-  (f/try-all [_ (externals/delete db producer "Logger" name)]
+    {conn :conn} :stream}]
+  (f/try-all [_ (externals/delete db conn "Logger" name)]
     (respond "Ok")
     (f/when-failed [err]
       (respond (f/message err) 500))))
@@ -393,7 +393,7 @@
       (respond (f/message err) 500))))
 
 (defn events
-  [{{:keys [producer subject]} :stream}]
+  [{{:keys [conn subject]} :stream}]
   {:status 200
    :headers {"content-type" "text/event-stream"
              "transfer-encoding" "chunked"}
@@ -409,7 +409,7 @@
                                  (catch Exception _
                                    (log/info "Event streaming client disconnected")
                                    (deliver complete :done)))) ;; unblock
-                     sub-id (comms/sub producer
+                     sub-id (comms/sub conn
                                        subject
                                        handler
                                        {:deliver-policy :all
@@ -417,7 +417,7 @@
                  (try
                    @complete ;; block til done
                    (finally
-                     (comms/unsub producer sub-id)
+                     (comms/unsub conn sub-id)
                      (OutputStream/.close output-stream)))))))})
 
 (defn metrics
