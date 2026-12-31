@@ -42,9 +42,14 @@
   [the-fn kind freq]
   (let [vfactory (.. (Thread/ofVirtual)
                      (name (str kind "-vthread-") 0)
-                     (factory))]
+                     (factory))
+        guarded-fn (fn []
+                     (try
+                       (the-fn)
+                       (catch Throwable t
+                         (log/error t (format "Error in %s scheduled task" kind)))))]
     (.scheduleAtFixedRate (Executors/newSingleThreadScheduledExecutor vfactory)
-                          the-fn
+                          guarded-fn
                           0
                           freq
                           TimeUnit/MILLISECONDS)))

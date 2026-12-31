@@ -26,8 +26,7 @@
    [ring.core.protocols :as p])
   (:import
    [java.io BufferedReader InputStream OutputStream]
-   [java.time Instant]
-   [java.util.concurrent Executors]))
+   [java.time Instant]))
 
 ;; Helpers
 
@@ -84,11 +83,9 @@
              io/resource
              io/input-stream)})
 
-(def executor (Executors/newVirtualThreadPerTaskExecutor))
-
 (defn health-check
   [{:keys [db queue]}]
-  (let [check (hc/check executor {:db db :queue queue})]
+  (let [check (hc/check {:db db :queue queue})]
     (if (f/failed? check)
       (respond (f/message check) 500)
       (respond "Yes we can! 🔨 🔨" 200))))

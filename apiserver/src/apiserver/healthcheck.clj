@@ -12,7 +12,7 @@
    [common.store :as store]
    [failjure.core :as f])
   (:import
-   [java.util.concurrent ExecutorService Future]))
+   [java.util.concurrent ExecutorService Executors Future]))
 
 (defn queue
   [{:keys [queue]}]
@@ -45,17 +45,39 @@
          (filter f/failed?)
          (into []))))
 
-(defn check
+(defn- safe-check
+  [check-fn opts]
+  (try
+    (check-fn opts)
+    (catch Throwable t
+      (log/error t "Health check threw an exception")
+      (f/fail (or (ex-message t) (str t))))))
+
+(defn- run-checks
   [executor opts]
-  (let [results (->> [queue db check-entities]
-                     (map #(fn [] (% opts)))
-                     (ExecutorService/.invokeAll executor)
-                     (map Future/.get)
-                     (flatten)
-                     (filter f/failed?))]
-    (when (seq results)
-      (run! #(log/errorf "Health checks failing: %s" (f/message %)) results)
-      (f/fail results))))
+  (try
+    (let [results (->> [queue db check-entities]
+                       (map #(fn [] (safe-check % opts)))
+                       (ExecutorService/.invokeAll executor)
+                       (map Future/.get)
+                       (flatten)
+                       (filter f/failed?))]
+      (when (seq results)
+        (run! #(log/errorf "Health checks failing: %s" (f/message %)) results)
+        (f/fail results)))
+    (catch InterruptedException e
+      (.interrupt (Thread/currentThread))
+      (f/fail (str "Health check interrupted: " (or (ex-message e) (str e)))))
+    (catch Throwable t
+      (log/error t "Health check failed to run")
+      (f/fail (or (ex-message t) (str t))))))
+
+(defn check
+  ([opts]
+   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
+     (run-checks executor opts)))
+  ([executor opts]
+   (run-checks executor opts)))
 
 (comment
   (set! *warn-on-reflection* true)

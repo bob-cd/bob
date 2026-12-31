@@ -253,8 +253,17 @@
             (swap! received inc))))
 
 (defn ping
+  "Pings the NATS connection and waits for a PONG. Returns true or throws."
   [conn]
-  (nats/invoke conn {:op "PING"}))
+  (let [p (promise)
+        hid (nats/add-handler conn (fn [_ _] (deliver p true)) {:op "PONG"})]
+    (try
+      (nats/invoke conn {:op "PING"})
+      (when (= :timeout (deref p (or (:bob/timeout conn) 5000) :timeout))
+        (throw (ex-info "NATS ping timed out" {})))
+      true
+      (finally
+        (nats/remove-handler conn hid)))))
 
 (defn close
   [conn]
