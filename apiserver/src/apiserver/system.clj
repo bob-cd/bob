@@ -16,7 +16,7 @@
    [integrant.core :as ig]
    [s-exp.enso :as srv])
   (:import
-   [java.util.concurrent Executors Future]))
+   [java.util.concurrent Future]))
 
 (defmethod ig/init-key
   :apiserver/server
@@ -51,7 +51,7 @@
 (defmethod ig/init-key
   :apiserver/healthcheck
   [_ {:keys [queue db freq]}]
-  (hb/schedule #(hc/check (Executors/newVirtualThreadPerTaskExecutor) {:queue (:chan queue) :db db})
+  (hb/schedule #(hc/check {:queue (:chan queue) :db db})
                "healthcheck"
                freq))
 

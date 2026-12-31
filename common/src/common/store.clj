@@ -9,6 +9,7 @@
    [claxon.client :as nats]
    [clojure.data.json :as json]
    [clojure.string :as str]
+   [common.nats :as cnats]
    [taoensso.nippy :as nippy])
   (:import
    [clojure.lang ExceptionInfo]
@@ -52,66 +53,34 @@
   (contains? #{["DEL"] ["PURGE"]}
              (get hdrs "KV-Operation")))
 
-(defn- req
-  ([conn sub body]
-   (req conn sub body "PUB" nil))
-  ([conn sub body op headers]
-   (let [inbox (str "_INBOX." (random-uuid))
-         p (promise)
-         rh (nats/add-handler conn
-                              (fn [frame _conn] (deliver p frame))
-                              {:op "MSG" :args {:subject inbox}})]
-     (nats/invoke conn {:op "SUB" :args {:subject inbox :sid inbox}})
-     (nats/invoke conn (cond-> {:op op
-                                :args {:subject sub :reply-to inbox}
-                                :payloads {:body body}}
-                         headers (assoc-in [:payloads :headers] {:headers headers})))
-     (let [res (deref p (:bob/timeout conn) :timeout)]
-       (nats/remove-handler conn rh)
-       (nats/invoke conn {:op "UNSUB" :args {:sid inbox}})
-       res))))
-
-(defn- jreq
-  [conn sub body]
-  (let [res (req conn sub (json/write-str body))]
-    (when (= res :timeout)
-      (throw (ex-info "JetStream API request timed out"
-                      {:subject sub :body body})))
-    (let [body (json/read-str (String. ^bytes (:body res)))]
-      (when-let [err (get body "error")]
-        (throw (ex-info (get err "description" "JetStream API error")
-                        {:error err
-                         :code (get err "code")})))
-      body)))
-
 (defn- msg->data
   [parsed-message]
-  (let [{:strs [data hdrs]} parsed-message]
+  (let [{:keys [data hdrs]} parsed-message]
     (when-not (ded? (decode-headers hdrs))
       (some-> data b64-decode nippy/thaw))))
 
 (defn- get-current
   [conn bucket sub]
   (let [resp (try
-               (jreq conn
-                     (str "$JS.API.STREAM.MSG.GET.KV_" bucket)
-                     {"last_by_subj" sub})
+               (cnats/js-api conn
+                             (str "$JS.API.STREAM.MSG.GET.KV_" bucket)
+                             {"last_by_subj" sub})
                (catch ExceptionInfo e
                  (when-not (= (-> e ex-data :code) 404)
                    (throw e))))]
-    (get resp "message")))
+    (get resp :message)))
 
 (defn- get-by-rev
   [conn bucket sub rev]
   (let [resp (try
-               (jreq conn
-                     (str "$JS.API.STREAM.MSG.GET.KV_" bucket)
-                     {"seq" rev})
+               (cnats/js-api conn
+                             (str "$JS.API.STREAM.MSG.GET.KV_" bucket)
+                             {"seq" rev})
                (catch ExceptionInfo e
                  (when-not (= (-> e ex-data :code) 404)
                    (throw e))))
-        msg (get resp "message")]
-    (when (and msg (= (msg "subject") sub))
+        msg (get resp :message)]
+    (when (and msg (= (:subject msg) sub))
       msg)))
 
 (defn- stream
@@ -126,15 +95,15 @@
           hh (nats/add-handler conn handler {:op "HMSG" :args {:sid sid}})]
       (try
         (let [stream-name (str "KV_" bucket)
-              resp (jreq conn
-                         (str "$JS.API.CONSUMER.CREATE." stream-name)
-                         {"stream_name" stream-name
-                          "config" {"deliver_subject" sid
-                                    "deliver_policy" deliver-policy
-                                    "ack_policy" "none"
-                                    "replay_policy" "instant"
-                                    "filter_subject" filter-subject}})
-              n (get resp "num_pending" 0)]
+              resp (cnats/js-api conn
+                                 (str "$JS.API.CONSUMER.CREATE." stream-name)
+                                 {"stream_name" stream-name
+                                  "config" {"deliver_subject" sid
+                                            "deliver_policy" deliver-policy
+                                            "ack_policy" "none"
+                                            "replay_policy" "instant"
+                                            "filter_subject" filter-subject}})
+              n (get resp :num_pending 0)]
           (when (> n 0)
             ;; we dont know how long things are coming, catch them here
             (add-watch received
@@ -175,15 +144,15 @@
                   pipeline-run-bucket
                   cluster-bucket]]
     (let [stream (str "KV_" bucket)]
-      (jreq conn
-            (str "$JS.API.STREAM.CREATE." stream)
-            {"name" stream
-             "subjects" [(str "$KV." bucket ".>")]
-             "max_msgs_per_subject" max-history
-             "discard" "old"
-             "deny_delete" true
-             "allow_rollup_hdrs" true
-             "storage" "file"})))
+      (cnats/js-api conn
+                    (str "$JS.API.STREAM.CREATE." stream)
+                    {"name" stream
+                     "subjects" [(str "$KV." bucket ".>")]
+                     "max_msgs_per_subject" max-history
+                     "discard" "old"
+                     "deny_delete" true
+                     "allow_rollup_hdrs" true
+                     "storage" "file"})))
   conn)
 
 (defn kv-get
@@ -200,7 +169,10 @@
 
 (defn kv-put
   [conn bucket k v]
-  (let [res (req conn (k->sub bucket k) (nippy/freeze v))]
+  (let [res (cnats/request conn
+                           (k->sub bucket k)
+                           (nippy/freeze v)
+                           {:timeout (:bob/timeout conn)})]
     (when (= res :timeout)
       (throw (ex-info "kv-put timed out" {:bucket bucket :key k})))
     (let [ack (json/read-str (String. ^bytes (:body res)))]
@@ -210,7 +182,12 @@
 
 (defn kv-del
   [conn bucket k]
-  (let [res (req conn (k->sub bucket k) nil "HPUB" {"KV-Operation" ["DEL"]})]
+  (let [res (cnats/request conn
+                           (k->sub bucket k)
+                           nil
+                           {:timeout (:bob/timeout conn)
+                            :op "HPUB"
+                            :headers {"KV-Operation" ["DEL"]}})]
     (when (= res :timeout)
       (throw (ex-info "kv-del timed out" {:bucket bucket :key k})))
     (let [ack (json/read-str (String. ^bytes (:body res)))]
@@ -253,8 +230,9 @@
             (swap! received inc))))
 
 (defn ping
+  "Pings the NATS connection and waits for a PONG. Returns true or throws."
   [conn]
-  (nats/invoke conn {:op "PING"}))
+  (cnats/ping conn (:bob/timeout conn)))
 
 (defn close
   [conn]

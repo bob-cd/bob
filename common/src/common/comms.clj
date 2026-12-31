@@ -17,7 +17,8 @@
    [claxon.client :as nats]
    [clojure.data.json :as json]
    [clojure.string :as str]
-   [clojure.tools.logging :as log]))
+   [clojure.tools.logging :as log]
+   [common.nats :as cnats]))
 
 (def default-timeout-ms 5000)
 
@@ -46,14 +47,6 @@
   "Returns the core NATS control subject for `node-id`."
   [node-id]
   (str control-subject-prefix "." node-id))
-
-(defn- as-bytes
-  ^bytes [v]
-  (cond
-    (nil? v) (byte-array 0)
-    (bytes? v) v
-    (string? v) (.getBytes ^String v "UTF-8")
-    :else (.getBytes ^String (json/write-str v) "UTF-8")))
 
 (defn- decode
   [^bytes body raw]
@@ -89,52 +82,13 @@
                {:status status
                 :headers (get-in frame [:headers :headers])}))))
 
-(defn- request
-  "Sends a request to `subject` and returns the raw reply frame or :timeout."
-  [conn subject body timeout-ms]
-  (let [inbox (str "_INBOX." (random-uuid))
-        p (promise)
-        on-frame (fn [frame _] (deliver p frame))
-        h-msg (nats/add-handler conn on-frame {:op "MSG" :args {:sid inbox}})
-        h-hmsg (nats/add-handler conn on-frame {:op "HMSG" :args {:sid inbox}})]
-    (try
-      (nats/invoke conn {:op "SUB" :args {:subject inbox :sid inbox}})
-      (nats/invoke conn {:op "PUB"
-                         :args {:subject subject :reply-to inbox}
-                         :payloads {:body body}})
-      (deref p timeout-ms :timeout)
-      (finally
-        (nats/remove-handler conn h-msg)
-        (nats/remove-handler conn h-hmsg)
-        (try
-          (nats/invoke conn {:op "UNSUB" :args {:sid inbox}})
-          (catch Exception _ nil))))))
-
-(defn- js-api
-  "Makes a JetStream API request and returns the parsed response, throwing on errors."
-  ([conn subject]
-   (js-api conn subject nil))
-  ([conn subject payload]
-   (let [body (as-bytes payload)
-         frame (request conn subject body (::timeout conn))]
-     (when (= :timeout frame)
-       (throw (ex-info "JetStream API request timed out"
-                       {:subject subject
-                        :payload payload})))
-     (when-let [err (error-from-frame frame)]
-       (throw err))
-     (let [parsed (parse-json (:body frame))]
-       (when-let [err (:error parsed)]
-         (throw (ex-info (or (:description err) "JetStream API error")
-                         {:error err
-                          :code (:code err)
-                          :subject subject})))
-       (or parsed {})))))
-
 (defn- put-ack
   "Publishes a payload to a JetStream subject and waits for the PubAck."
   [conn subject payload]
-  (let [frame (request conn subject (as-bytes payload) (::timeout conn))]
+  (let [frame (cnats/request conn
+                             subject
+                             (cnats/as-bytes payload)
+                             {:timeout (:bob/timeout conn)})]
     (when (= :timeout frame)
       (throw (ex-info "Timed out waiting for publish acknowledgement"
                       {:subject subject})))
@@ -161,7 +115,7 @@
   [conn subject payload]
   (nats/invoke conn {:op "PUB"
                      :args {:subject subject}
-                     :payloads {:body (as-bytes payload)}})
+                     :payloads {:body (cnats/as-bytes payload)}})
   nil)
 
 (defn broadcast
@@ -175,7 +129,7 @@
 
 (defn- stream-for-subject
   [conn subject]
-  (let [resp (js-api conn "$JS.API.STREAM.NAMES" {"subject" subject})
+  (let [resp (cnats/js-api conn "$JS.API.STREAM.NAMES" {"subject" subject})
         stream (first (:streams resp))]
     (when-not stream
       (throw (ex-info (str "No JetStream stream found for subject " subject)
@@ -184,29 +138,29 @@
 
 (defn- ensure-stream!
   [conn stream config]
-  (js-api conn (str "$JS.API.STREAM.CREATE." stream)
-          (merge {"name" stream
-                  "storage" "file"}
-                 config))
+  (cnats/js-api conn (str "$JS.API.STREAM.CREATE." stream)
+                (merge {"name" stream
+                        "storage" "file"}
+                       config))
   stream)
 
 (defn stream-info
   "Returns the JetStream info map for `stream`, including its `:state`."
   [conn stream]
-  (js-api conn (str "$JS.API.STREAM.INFO." stream)))
+  (cnats/js-api conn (str "$JS.API.STREAM.INFO." stream)))
 
 (defn stream-names
   "Returns names of JetStream streams matching `subject`."
   [conn subject]
-  (:streams (js-api conn "$JS.API.STREAM.NAMES" {"subject" subject})))
+  (:streams (cnats/js-api conn "$JS.API.STREAM.NAMES" {"subject" subject})))
 
 (defn- ensure-consumer!
   [conn stream consumer config]
-  (js-api conn (str "$JS.API.CONSUMER.CREATE." stream "." consumer)
-          {"stream_name" stream
-           "config" (merge {"durable_name" consumer
-                            "ack_policy" "explicit"}
-                           config)})
+  (cnats/js-api conn (str "$JS.API.CONSUMER.CREATE." stream "." consumer)
+                {"stream_name" stream
+                 "config" (merge {"durable_name" consumer
+                                  "ack_policy" "explicit"}
+                                 config)})
   consumer)
 
 (defn- default-consumer-name
@@ -282,7 +236,7 @@
     :as opts}]
   (let [conn (nats/connect (connect-opts opts))
         conn (assoc conn
-                    ::timeout (or timeout default-timeout-ms)
+                    :bob/timeout (or timeout default-timeout-ms)
                     ::ack-wait (or ack-wait default-ack-wait-ms)
                     ::broadcast-stream (or (:broadcast-stream opts)
                                            default-broadcast-stream)
@@ -307,15 +261,7 @@
 (defn ping
   "Pings the NATS connection and waits for a PONG. Returns true or throws."
   [conn]
-  (let [p (promise)
-        hid (nats/add-handler conn (fn [_ _] (deliver p true)) {:op "PONG"})]
-    (try
-      (nats/invoke conn {:op "PING"})
-      (when (= :timeout (deref p (::timeout conn) :timeout))
-        (throw (ex-info "NATS ping timed out" {})))
-      true
-      (finally
-        (nats/remove-handler conn hid)))))
+  (cnats/ping conn (:bob/timeout conn)))
 
 (defn- ack-subject
   [meta]
@@ -400,7 +346,7 @@
             on-frame (fn [frame _] (when-let [p @pending] (deliver p frame)))
             h-msg (nats/add-handler conn on-frame {:op "MSG" :args {:sid sid}})
             h-hmsg (nats/add-handler conn on-frame {:op "HMSG" :args {:sid sid}})
-            pull-timeout-ms (or pull-timeout (::timeout conn))]
+            pull-timeout-ms (or pull-timeout (:bob/timeout conn))]
         (nats/invoke conn {:op "SUB" :args {:subject sid :sid sid}})
         (let [worker (future
                        (try
@@ -463,14 +409,14 @@
         h-hmsg (nats/add-handler conn invoke-handler {:op "HMSG" :args {:sid sid}})]
     (nats/invoke conn {:op "SUB" :args {:subject sid :sid sid}})
     (try
-      (let [resp (js-api conn
-                         (str "$JS.API.CONSUMER.CREATE." stream)
-                         {"stream_name" stream
-                          "config" {"deliver_subject" sid
-                                    "deliver_policy" policy
-                                    "ack_policy" "none"
-                                    "replay_policy" "instant"
-                                    "filter_subject" subject}})]
+      (let [resp (cnats/js-api conn
+                               (str "$JS.API.CONSUMER.CREATE." stream)
+                               {"stream_name" stream
+                                "config" {"deliver_subject" sid
+                                          "deliver_policy" policy
+                                          "ack_policy" "none"
+                                          "replay_policy" "instant"
+                                          "filter_subject" subject}})]
         {:type :push
          :sid sid
          :handlers [h-msg h-hmsg]
@@ -554,11 +500,11 @@
                         (when (and (= :push (:type subscription))
                                    (:consumer subscription))
                           (try
-                            (js-api conn
-                                    (str "$JS.API.CONSUMER.DELETE."
-                                         (:stream subscription)
-                                         "."
-                                         (:consumer subscription)))
+                            (cnats/js-api conn
+                                          (str "$JS.API.CONSUMER.DELETE."
+                                               (:stream subscription)
+                                               "."
+                                               (:consumer subscription)))
                             (catch Exception _ nil))))))
     nil))
 
