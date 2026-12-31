@@ -17,7 +17,8 @@
    [claxon.client :as nats]
    [clojure.data.json :as json]
    [clojure.string :as str]
-   [clojure.tools.logging :as log]))
+   [clojure.tools.logging :as log]
+   [common.nats :as cnats]))
 
 (def default-timeout-ms 5000)
 
@@ -307,15 +308,7 @@
 (defn ping
   "Pings the NATS connection and waits for a PONG. Returns true or throws."
   [conn]
-  (let [p (promise)
-        hid (nats/add-handler conn (fn [_ _] (deliver p true)) {:op "PONG"})]
-    (try
-      (nats/invoke conn {:op "PING"})
-      (when (= :timeout (deref p (::timeout conn) :timeout))
-        (throw (ex-info "NATS ping timed out" {})))
-      true
-      (finally
-        (nats/remove-handler conn hid)))))
+  (cnats/ping conn (::timeout conn)))
 
 (defn- ack-subject
   [meta]
