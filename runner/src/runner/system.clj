@@ -79,9 +79,9 @@
 
 (defn start
   []
-  (alter-var-root #'system
-                  (constantly (do (ig/init config)
-                                  (log/info "Ready")))))
+  (let [started (ig/init config)]
+    (log/info "Ready")
+    (alter-var-root #'system (constantly started))))
 
 (defn stop
   []
