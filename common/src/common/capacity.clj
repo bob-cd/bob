@@ -6,7 +6,6 @@
 
 (ns common.capacity
   (:require
-   [clojure.string :as str]
    [common.heartbeat :as hb]
    [common.store :as store]))
 
@@ -37,22 +36,7 @@
   (if-not mem
     true
     (<= (->bytes mem)
-        (-> (hb/get-node-info {})
-            (vals)
-            (first)
-            (:mem/free)))))
-
-;; TODO: Maybe query the DB?
-(defn runners-with-capacity
-  "Returns all nodes with capacity"
-  [db {{:keys [mem]} :requests}]
-  (->> (cluster-info db)
-       (filter #(str/starts-with? (key %) "bob/runner"))
-       (filter (fn [[_ {:keys [:mem/free]}]]
-                 (if-not mem
-                   true
-                   (<= (->bytes mem) free))))
-       (map first)))
+        (:mem/free (hb/get-node-info {})))))
 
 (comment
   (->bytes "1024Mi")
